@@ -1,0 +1,37 @@
+#!/bin/bash
+# Uruchamia autotest SMART (nie zmienia danych) i czeka na wynik.
+#   aptester-smart-test URZADZENIE [short|long]
+dev=$1
+kind=${2:-short}
+limit=$([[ $kind == long ]] && echo 5760 || echo 80)   # kroki po 15 s: 24 godziny albo 20 minut
+smartctl -t "$kind" "$dev" || { echo "Dysk nie obsluguje autotestu SMART."; echo "WYNIK: BLAD"; exit 1; }
+trap 'smartctl -X "$dev" >/dev/null 2>&1; echo "WYNIK: PRZERWANO"; exit 143' TERM INT
+finished=0
+for ((i = 0; i < limit; i++)); do
+  sleep 15 &
+  wait $!
+  if ! smartctl -c "$dev" | grep -qiE 'in progress|self-test routine in'; then
+    if ! smartctl -l selftest "$dev" | grep -qi 'in progress'; then
+      finished=1
+      break
+    fi
+  fi
+  ((i % 4 == 0)) && echo "Test w toku..."
+done
+trap - TERM INT
+smartctl -l selftest "$dev"
+smartctl -H "$dev"
+rc=0
+if ((!finished)); then
+  echo "BLAD: autotest nie zakonczyl sie w przewidzianym czasie"
+  rc=1
+fi
+# Najnowszy wpis dziennika: "Completed without error" albo opis usterki z numerem LBA.
+last=$(smartctl -l selftest "$dev" | grep -E '^(# *1 | *0 )' | head -n 1)
+if grep -qiE 'fail|error|abort|fatal' <<< "${last//without error/}"; then
+  echo "BLAD: ostatni autotest: $last"
+  rc=1
+fi
+smartctl -H "$dev" | grep -qiE 'FAILED' && { echo "BLAD: SMART zglasza awarie dysku"; rc=1; }
+((rc)) && echo "WYNIK: BLAD" || echo "WYNIK: OK"
+exit $rc

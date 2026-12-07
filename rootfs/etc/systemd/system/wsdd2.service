@@ -1,0 +1,20 @@
+# Zastepuje plik z pakietu, ktory wiaze wsdd2 z smbd: tu smbd jest celowo wylaczony.
+# -w: tylko WS-Discovery, bo LLMNR obsluguje systemd-resolved.
+[Unit]
+Description=APTester: widocznosc w sieci Windows (WS-Discovery)
+After=network.target
+
+[Service]
+ExecStart=/usr/sbin/wsdd2 -w
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+DynamicUser=true
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

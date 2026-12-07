@@ -1,0 +1,35 @@
+#!/bin/bash
+# Ustawia nazwe APTESTER-XXXXXX (koncowka MAC), maks. 15 znakow jak wymaga NetBIOS.
+find_mac() {
+  local nic
+  # Najpierw karty przewodowe, a gdy jest tylko Wi-Fi, to ona.
+  for nic in /sys/class/net/*; do
+    [[ -e $nic/device && ! -e $nic/wireless ]] || continue
+    cat "$nic/address"
+    return 0
+  done
+  for nic in /sys/class/net/*; do
+    [[ -e $nic/device ]] || continue
+    cat "$nic/address"
+    return 0
+  done
+  return 1
+}
+
+mac=""
+for _ in {1..30}; do
+  mac=$(find_mac) && break
+  sleep 0.5
+done
+
+if [[ -n $mac ]]; then
+  suffix=${mac//:/}
+  suffix=${suffix: -6}
+else
+  suffix=$(tr -dc 'a-f0-9' < /dev/urandom | head -c 6)
+fi
+
+name="APTESTER-${suffix^^}"
+hostname "$name"
+echo "$name" > /etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' "$name" > /etc/hosts

@@ -1,0 +1,11 @@
+[Unit]
+Description=APTester: komunikaty jadra przez siec (UDP 6666, broadcast)
+After=systemd-networkd.service
+
+[Service]
+ExecStart=/usr/local/sbin/aptester-netconsole
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,81 @@
+#!/bin/bash
+# Testy dysku tylko do odczytu.
+#   aptester-disk-test URZADZENIE surface   skan calej powierzchni z lista uszkodzonych LBA
+#   aptester-disk-test URZADZENIE load      obciazenie losowym odczytem, 2 min, z opoznieniami
+source /usr/local/lib/aptester/common.sh
+dev=$1
+action=$2
+IO_ERRORS="i/o error|medium error|${dev##*/}.*(fail|error|timeout|reset)|ata[0-9]+.*(failed|exception)|nvme.*(timeout|reset)"
+failed=0
+mark=$(kernel_mark)
+
+smart_snapshot() {  # Atrybuty, ktore rosnace oznaczaja uszkodzenia nosnika lub polaczenia
+  smartctl -A "$dev" 2>/dev/null | awk '$1 ~ /^(5|187|188|196|197|198|199)$/ { print $2, $NF }
+    /Media and Data Integrity Errors|Error Information Log Entries/ { print }'
+}
+
+before=$(smart_snapshot)
+
+case $action in
+  surface)
+    sector=$(blockdev --getss "$dev")
+    list=$(mktemp /run/aptester/badblocks.XXXXXX)
+    trap 'kill "$pid" 2>/dev/null; rm -f "$list"; echo "WYNIK: PRZERWANO"; exit 143' TERM INT
+    echo "Rozmiar sektora: $sector B. Skan tylko do odczytu."
+    badblocks -sv -b 4096 -o "$list" "$dev" &
+    pid=$!
+    wait "$pid"
+    rc=$?
+    trap - TERM INT
+    count=$(wc -l < "$list")
+    echo
+    if ((count > 0)); then
+      echo "BLAD: uszkodzone bloki: $count. Pierwsze 50 (numer LBA):"
+      head -n 50 "$list" | awk -v k=$((4096 / sector)) '{ printf "  LBA %d\n", $1 * k }'
+      failed=1
+    elif ((rc != 0)); then
+      echo "BLAD: skan zakonczony kodem $rc"
+      failed=1
+    else
+      echo "Uszkodzone bloki: 0"
+    fi
+    rm -f "$list"
+    ;;
+  load)
+    echo "Losowy odczyt 4 KiB, kolejka 32, 4 zadania, 120 s."
+    fio --name=obciazenie --filename="$dev" --readonly --rw=randread --bs=4k --direct=1 --ioengine=libaio \
+      --iodepth=32 --numjobs=4 --group_reporting --runtime=120 --time_based
+    rc=$?
+    if ((rc != 0)); then
+      echo "BLAD: fio zakonczony kodem $rc: dysk nie obsluzyl odczytu"
+      failed=1
+    fi
+    ;;
+  *)
+    echo "nieznana akcja: $action"
+    exit 2
+    ;;
+esac
+
+errors=$(kernel_errors_since "$mark" "$IO_ERRORS")
+if [[ -n $errors ]]; then
+  echo
+  echo "BLAD: nowe bledy wejscia/wyjscia w dzienniku jadra: $(wc -l <<< "$errors")"
+  tail -n 20 <<< "$errors"
+  failed=1
+else
+  echo "Nowe bledy wejscia/wyjscia w dzienniku jadra: 0"
+fi
+
+after=$(smart_snapshot)
+if [[ $before != "$after" ]]; then
+  echo
+  echo "UWAGA: liczniki bledow SMART zmienily sie podczas testu:"
+  diff <(echo "$before") <(echo "$after") | grep '^[<>]'
+fi
+
+if ((failed)); then
+  echo "WYNIK: BLAD"
+  exit 1
+fi
+echo "WYNIK: OK"

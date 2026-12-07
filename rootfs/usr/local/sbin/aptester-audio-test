@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Testy dzwieku dla panelu: urzadzenia, wyjscia, wejscia, jakosc w petli, glosniczek systemowy, karty ISA.
+  aptester-audio-test info
+  aptester-audio-test outputs [--device=all|hw:C,D] [--signal=tone|voice|sweep|noise] [--level=DB] [--seconds=S]
+  aptester-audio-test inputs  [--device=all|hw:C,D] [--seconds=S] [--source=auto|line|mic|internal]
+  aptester-audio-test loop    [--out=auto|hw:C,D] [--in=auto|hw:C,D] [--path=cable|acoustic] [--level=DB] [--source=...]
+  aptester-audio-test beep
+  aptester-audio-test isa     wersja archeo: wykrywa karty ISA (Sound Blaster i zgodne)
+Komunikaty ASCII, wynik w ostatnim wierszu: WYNIK: OK / BLAD."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TOOL = "/usr/local/sbin/aptester-audio"
+RESULTS = Path("/run/aptester/results")
+failed = False
+# Nazwy urzadzen cyfrowych: HDMI/DisplayPort i S/PDIF nie maja analogowego wejscia do petli kablem.
+DIGITAL = re.compile(r"hdmi|displayport|\bdp\b|iec958|s/pdif|spdif|digital", re.I)
+
+
+def run(cmd, timeout=900):
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+        return proc.returncode, proc.stdout
+    except subprocess.TimeoutExpired:
+        return 124, f"przekroczono limit {timeout} s: {' '.join(cmd)}\n"
+    except OSError as exc:
+        return 127, f"{exc}\n"
+
+
+def stream(cmd, timeout=900):
+    """Uruchamia polecenie i pokazuje wyjscie na biezaco (panel czyta je w trakcie)."""
+    print(f"$ {' '.join(cmd)}", flush=True)
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    except OSError as exc:
+        print(f"BLAD: {exc}")
+        return 127, ""
+    lines = []
+    start = time.monotonic()
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+        lines.append(line)
+        if time.monotonic() - start > timeout:
+            proc.kill()
+            break
+    return proc.wait(), "".join(lines)
+
+
+def bad(text):
+    global failed
+    failed = True
+    print(f"BLAD: {text}", flush=True)
+
+
+def cards():
+    code, out = run([TOOL, "list", "--json"], timeout=60)
+    try:
+        return json.loads(out)["cards"]
+    except (ValueError, KeyError):
+        print(out)
+        return []
+
+
+def devices(stream_kind):
+    return [(card, pcm) for card in cards() for pcm in card["pcms"] if pcm["stream"] == stream_kind]
+
+
+def options(args):
+    result = {}
+    for arg in args:
+        if arg.startswith("--") and "=" in arg:
+            key, value = arg[2:].split("=", 1)
+            result[key] = value
+    return result
+
+
+def pci_audio_without_driver():
+    missing = []
+    for dev in sorted(Path("/sys/bus/pci/devices").glob("*")):
+        try:
+            cls = (dev / "class").read_text().strip()
+        except OSError:
+            continue
+        # 0x0401 dzwiek (stare karty), 0x0403 HD Audio
+        if cls.startswith(("0x0401", "0x0403")) and not (dev / "driver").exists():
+            missing.append(dev.name)
+    return missing
+
+
+def kernel_audio_errors():
+    code, out = run(["dmesg"], timeout=30)
+    pattern = re.compile(r"azx_get_response timeout|codec_read|no codecs (found|initialized)|hda.*(error|fail)|snd.*(error|fail|timeout)|"
+                         r"ac97.*(error|fail|not ready)|sb16|sbdsp", re.I)
+    return [line for line in out.splitlines() if pattern.search(line) and not re.search(r"dsp version|soundblaster \d", line, re.I)]
+
+
+def prepare_mixer(card_index, source="auto", done=set()):
+    if (card_index, source) in done:
+        return
+    done.add((card_index, source))
+    code, out = run([TOOL, "mixer", "--card", str(card_index), "--source", source], timeout=30)
+    print(out.rstrip(), flush=True)
+
+
+def action_info():
+    found = cards()
+    if not found:
+        missing = pci_audio_without_driver()
+        if missing:
+            bad(f"karta dzwiekowa na PCI ({', '.join(missing)}) bez sterownika: kodek nie odpowiada albo brak obslugi w jadrze")
+        else:
+            bad("nie wykryto karty dzwiekowej (PCI, USB). Wersja archeo: dla kart ISA uruchom test 'wykryj karty ISA'.")
+    code, out = run([TOOL, "list"], timeout=60)
+    print(out.rstrip())
+    for card in found:
+        for pcm in card["pcms"]:
+            if not pcm["ok"] and not pcm["busy"]:
+                bad(f"{pcm['device']} ({pcm['name']}): urzadzenie nie dziala: {pcm['error']}")
+    print("\n== Kodeki")
+    for codec in sorted(Path("/proc/asound").glob("card*/codec#*")):
+        try:
+            text = codec.read_text(errors="replace")
+        except OSError:
+            continue
+        name = re.search(r"^Codec: (.*)$", text, re.M)
+        vendor = re.search(r"^Vendor Id: (.*)$", text, re.M)
+        print(f"  {codec.parent.name}/{codec.name}: {name.group(1) if name else '?'} ({vendor.group(1) if vendor else '?'})")
+    for ac97 in sorted(Path("/proc/asound").glob("card*/codec97#*/ac97#*-*")):
+        if ac97.name.endswith("+regs"):
+            continue
+        try:
+            first = ac97.read_text(errors="replace").splitlines()[:2]
+        except OSError:
+            continue
+        print(f"  {ac97.parent.parent.name} AC97: {' '.join(first)}")
+    missing = pci_audio_without_driver()
+    if missing and found:
+        bad(f"urzadzenia dzwiekowe PCI bez sterownika: {', '.join(missing)}")
+    errors = kernel_audio_errors()
+    print(f"\n== Bledy dzwieku w dzienniku jadra: {len(errors)}")
+    for line in errors[-20:]:
+        print(f"  {line}")
+    if any(re.search(r"azx_get_response timeout|no codecs|codec_read", e, re.I) for e in errors):
+        bad("kodek HD Audio nie odpowiada kontrolerowi: uszkodzony kodek, jego zasilanie albo blad BIOS")
+    print("\nGniazda PODLACZONE/puste pochodza z czujnikow w gniazdach (nie kazda plyta je ma).")
+
+
+def action_outputs(opts):
+    want = opts.get("device", "all")
+    signal = opts.get("signal", "tone")
+    level = opts.get("level", "-12")
+    seconds = opts.get("seconds", "2")
+    targets = [(c, p) for c, p in devices("playback") if want in ("all", p["device"])]
+    if not targets:
+        bad("brak urzadzen odtwarzania" if want == "all" else f"nie ma urzadzenia {want}")
+        return
+    for card, pcm in targets:
+        print(f"\n=== {pcm['device']}: {card['name']} - {pcm['name']}", flush=True)
+        if not pcm["ok"]:
+            if pcm["busy"]:
+                print("Zajete przez inny program, pominieto.")
+            else:
+                bad(f"{pcm['device']}: {pcm['error']}")
+            continue
+        prepare_mixer(card["index"])
+        if DIGITAL.search(pcm["name"]):
+            print("Wyjscie cyfrowe (HDMI/DisplayPort/S/PDIF): dzwiek uslyszysz w monitorze, telewizorze albo amplitunerze.")
+            mons = card.get("monitors", [])
+            if mons and not any(m["present"] for m in mons):
+                print("Do zadnego wyjscia HDMI/DP tej karty nie jest podlaczony monitor z dzwiekiem.")
+        if signal == "voice":
+            channels = min(max(pcm["channels_max"], 1), 8)
+            code, out = stream(["speaker-test", "-D", "plug" + pcm["device"], "-c", str(channels), "-t", "wav", "-l", "1"], timeout=120)
+            if code:
+                bad(f"{pcm['device']}: speaker-test zakonczony kodem {code}")
+        else:
+            code, out = stream([TOOL, "play", "--device", pcm["device"], "--signal", signal, "--level", level, "--seconds", seconds], timeout=900)
+            if code:
+                bad(f"{pcm['device']}: odtwarzanie nie powiodlo sie")
+    print("\nProgram sprawdza, czy karta przyjmuje i odtwarza dane bez bledow. Czy dzwiek naprawde slychac, oceniasz sluchem;"
+          " pomiar jakosci wymaga petli: test 'jakosc w petli wyjscie -> wejscie'.")
+
+
+def action_inputs(opts):
+    want = opts.get("device", "all")
+    seconds = opts.get("seconds", "5")
+    source = opts.get("source", "auto")
+    targets = [(c, p) for c, p in devices("capture") if want in ("all", p["device"])]
+    if not targets:
+        bad("brak urzadzen nagrywania" if want == "all" else f"nie ma urzadzenia {want}")
+        return
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    for card, pcm in targets:
+        print(f"\n=== {pcm['device']}: {card['name']} - {pcm['name']}", flush=True)
+        if not pcm["ok"]:
+            if pcm["busy"]:
+                print("Zajete przez inny program, pominieto.")
+            else:
+                bad(f"{pcm['device']}: {pcm['error']}")
+            continue
+        prepare_mixer(card["index"], source)
+        code, out = stream([TOOL, "record", "--device", pcm["device"], "--seconds", seconds], timeout=900)
+        if code:
+            bad(f"{pcm['device']}: nagrywanie wykazalo blad")
+    print("\nZ niczym niepodlaczonym wejscie powinno dawac cichy szum (ponizej -60 dBFS), bez przydzwieku i bez przesterowania.\n"
+          "Mikrofon: powiedz cos w trakcie testu - szczyt powinien wtedy wyraznie wzrosnac.")
+
+
+def auto_pairs():
+    """Pary do petli kablem: pierwsze analogowe wyjscie i wejscie tej samej karty."""
+    pairs = []
+    for card in cards():
+        outs = [p for p in card["pcms"] if p["stream"] == "playback" and p["ok"] and not DIGITAL.search(p["name"])]
+        ins = [p for p in card["pcms"] if p["stream"] == "capture" and p["ok"] and not DIGITAL.search(p["name"])]
+        if outs and ins:
+            pairs.append((card, outs[0]["device"], ins[0]["device"]))
+    return pairs
+
+
+def action_loop(opts):
+    out, inp = opts.get("out", "auto"), opts.get("in", "auto")
+    path = opts.get("path", "cable")
+    level = opts.get("level", "auto")
+    source = opts.get("source", "auto")
+    all_cards = {c["index"]: c for c in cards()}
+    if out == "auto" and inp == "auto":
+        pairs = auto_pairs()
+        if not pairs:
+            bad("nie znaleziono karty z analogowym wyjsciem i wejsciem: wybierz urzadzenia recznie")
+            return
+    elif out == "auto" or inp == "auto":
+        # Brakujaca strona: najpierw ta sama karta, potem dowolna z analogowym urzadzeniem.
+        known, kind = (inp, "playback") if out == "auto" else (out, "capture")
+        same = known.split(",")[0]
+        candidates = [p["device"] for _, p in devices(kind) if p["ok"] and not DIGITAL.search(p["name"])]
+        candidates.sort(key=lambda d: d.split(",")[0] != same)
+        if not candidates:
+            bad("brak drugiego urzadzenia do petli: wybierz je recznie")
+            return
+        pairs = [(None, candidates[0], inp) if out == "auto" else (None, out, candidates[0])]
+    else:
+        pairs = [(None, out, inp)]
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    inject = os.environ.get("APTESTER_AUDIO_INJECT", "")
+    for _, o, i in pairs:
+        if not o or not i:
+            bad("brak wyjscia lub wejscia do petli")
+            continue
+        print(f"\n=== Petla {o} -> {i}", flush=True)
+        for dev in {o.split(",")[0], i.split(",")[0]}:
+            match = re.match(r"hw:(\d+)", dev)
+            if match and int(match.group(1)) in all_cards:
+                prepare_mixer(int(match.group(1)), source)
+        name = f"audio-petla-{time.strftime('%Y%m%d-%H%M%S')}-{o.replace(':', '').replace(',', '_')}.json"
+        cmd = [TOOL, "loop", "--out", o, "--in", i, "--json", str(RESULTS / name)]
+        if level != "auto":
+            cmd += ["--level", level]
+        if path == "acoustic":
+            cmd.append("--acoustic")
+        if inject:
+            cmd += ["--inject", inject]
+        code, text = stream(cmd, timeout=600)
+        if (RESULTS / name).exists():
+            print(f"Plik JSON: {RESULTS / name}")
+        if code:
+            bad(f"petla {o} -> {i}: wykryto problem (szczegoly powyzej)")
+    if path == "cable":
+        print("\nPolaczenie: kabel jack 3,5 mm (stereo) z wyjscia (zielone, sluchawki) do wejscia liniowego (niebieskie)."
+              " Wejscie mikrofonowe (rozowe) ma inna czulosc i czesto jest mono, wiec wyniki beda gorsze.")
+
+
+def action_beep():
+    run(["modprobe", "pcspkr"], timeout=30)
+    time.sleep(1)
+    code, out = stream([TOOL, "beep"], timeout=60)
+    if code:
+        bad("glosniczek systemowy niedostepny")
+
+
+# Karty ISA: moduly PnP wykrywaja karte same; Sound Blaster bez PnP trzeba sprawdzic pod typowymi adresami.
+ISA_PNP = ["snd-sb16", "snd-als100", "snd-azt2320", "snd-cs4236", "snd-opl3sa2", "snd-ad1816a", "snd-es18xx",
+           "snd-interwave", "snd-sscape", "snd-wavefront", "snd-cmi8330", "snd-es968", "snd-dt019x", "snd-opti93x"]
+ISA_LEGACY = [("snd-sb16", "isapnp=0"), ("snd-sb8", "port=0x220 irq=5 dma8=1"), ("snd-sb8", "port=0x220 irq=7 dma8=1"),
+              ("snd-sb8", "port=0x240 irq=5 dma8=1"), ("snd-es1688", "port=0x220"), ("snd-es1688", "port=0x240")]
+
+
+def module_exists(name):
+    code, _ = run(["modinfo", name], timeout=20)
+    return code == 0
+
+
+def action_isa():
+    if not module_exists("snd-sb8") and not module_exists("snd-sb16"):
+        print("To jadro nie ma sterownikow kart ISA (dostepne tylko w wersji archeo, 32-bit).")
+        print("WYNIK: OK")
+        sys.exit(0)
+    before = {c["index"] for c in cards()}
+    print("== Karty ISA Plug and Play")
+    for mod in ISA_PNP:
+        if module_exists(mod):
+            code, out = run(["modprobe", mod], timeout=60)
+            if code == 0:
+                print(f"  {mod}: zaladowano")
+    time.sleep(2)
+    found = [c for c in cards() if c["index"] not in before]
+    if not found:
+        print("== Sound Blaster bez Plug and Play (typowe adresy, IRQ i DMA)")
+        for mod, params in ISA_LEGACY:
+            # Modul zaladowany wczesniej (np. w trybie PnP) nie przyjmie nowych parametrow bez wyladowania.
+            run(["modprobe", "-r", mod], timeout=30)
+            code, out = run(["modprobe", mod] + params.split(), timeout=60)
+            if code == 0:
+                print(f"  {mod} {params}: karta odpowiada")
+                time.sleep(1)
+                found = [c for c in cards() if c["index"] not in before]
+                if found:
+                    break
+            else:
+                print(f"  {mod} {params}: brak karty")
+                run(["modprobe", "-r", mod], timeout=30)
+    if not found:
+        bad("nie wykryto karty dzwiekowej ISA. Karty bez PnP z innymi ustawieniami (zworki) zaladujesz recznie, np.: "
+            "modprobe snd-sb8 port=0x220 irq=5 dma8=1")
+        return
+    for card in found:
+        print(f"\nWykryto: {card['longname']}")
+        playback = [p for p in card["pcms"] if p["stream"] == "playback" and p["ok"]]
+        if playback:
+            print("Krotkie odtwarzanie sprawdza, czy IRQ i DMA sa wlasciwe (przy zlych dane nie plyna):", flush=True)
+            prepare_mixer(card["index"])
+            code, _ = stream([TOOL, "play", "--device", playback[0]["device"], "--seconds", "1"], timeout=120)
+            if code:
+                bad("karta wykryta, ale nie odtwarza: sprawdz IRQ i DMA (zworki, BIOS: zarezerwuj IRQ dla ISA)")
+    print("Karta pozostaje zaladowana: pozostale testy dzwieku (wyjscia, wejscia, petla) widza ja teraz jak kazda inna.")
+
+
+def main():
+    args = sys.argv[1:]
+    action = args[0] if args else ""
+    opts = options(args[1:])
+    if action == "info":
+        action_info()
+    elif action == "outputs":
+        action_outputs(opts)
+    elif action == "inputs":
+        action_inputs(opts)
+    elif action == "loop":
+        action_loop(opts)
+    elif action == "beep":
+        action_beep()
+    elif action == "isa":
+        action_isa()
+    else:
+        print(__doc__)
+        return 2
+    print()
+    print("WYNIK: BLAD" if failed else "WYNIK: OK")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

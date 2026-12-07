@@ -1,0 +1,12 @@
+[Unit]
+Description=APTester: serwer testu przepustowosci sieci (port 5201)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/iperf3 -s
+Restart=always
+RestartSec=2
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

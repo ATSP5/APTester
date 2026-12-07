@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Uruchamia aptester-ramtest i tlumaczy wynik: czy to pamiec, ktore bity, ktora kosc (jesli da sie ustalic)."""
+import json
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+GIB = 1024 ** 3
+# Jeden proces 32-bitowy: obszar testu z zapasem na biblioteki i stos w 3 GiB przestrzeni adresowej.
+PROCESS_LIMIT_MIB = 2048
+
+
+def dmidecode(kind):
+    try:
+        return subprocess.run(["dmidecode", "-t", kind], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def parse_blocks(text, title):
+    blocks, current = [], None
+    for line in text.splitlines():
+        if line.strip() == title:
+            current = {}
+            blocks.append(current)
+        elif not line.strip():
+            current = None
+        elif current is not None and ":" in line:
+            key, value = line.strip().split(":", 1)
+            current[key.strip()] = value.strip()
+    return blocks
+
+
+def memory_slots():
+    return parse_blocks(dmidecode("17"), "Memory Device")
+
+
+def populated(slots):
+    return [s for s in slots if s.get("Size", "").lower() not in ("", "no module installed", "not installed", "unknown")]
+
+
+def slot_name(slot):
+    parts = [slot.get("Locator", "?")]
+    if slot.get("Bank Locator"):
+        parts.append(slot["Bank Locator"])
+    return " / ".join(parts)
+
+
+def slot_describe(slot):
+    return (f"{slot_name(slot)}: {slot.get('Size', '?')} {slot.get('Type', '')}, "
+            f"{slot.get('Configured Memory Speed') or slot.get('Speed', '?')}, "
+            f"{slot.get('Manufacturer', '?')} {slot.get('Part Number', '?')}, nr ser. {slot.get('Serial Number', '?')}")
+
+
+def mapped_devices():
+    """Zakresy adresow kosci z tablic SMBIOS (typ 20). Wiele plyt ich nie podaje."""
+    result = []
+    for block in parse_blocks(dmidecode("20"), "Memory Device Mapped Address"):
+        try:
+            start = int(block["Starting Address"], 16)
+            end = int(block["Ending Address"], 16)
+        except (KeyError, ValueError):
+            continue
+        if end > start:
+            result.append({"start": start, "end": end, "handle": block.get("Physical Device Handle"),
+                           "interleave": block.get("Interleave Position", "")})
+    return result
+
+
+def edac_dimms():
+    result = []
+    for dimm in sorted(Path("/sys/devices/system/edac/mc").glob("mc[0-9]*/dimm[0-9]*")):
+        def read(name):
+            try:
+                return (dimm / name).read_text().strip()
+            except OSError:
+                return ""
+        result.append({"name": f"{dimm.parent.name}/{dimm.name}", "label": read("dimm_label"),
+                       "ce": int(read("dimm_ce_count") or 0), "ue": int(read("dimm_ue_count") or 0)})
+    return result
+
+
+def locate(result, slots):
+    """Zwraca liste zdan: ktora kosc mozna wskazac i jak pewnie."""
+    pop = populated(slots)
+    lines = []
+    bad_dimms = [d for d in edac_dimms() if d["ce"] or d["ue"]]
+    if bad_dimms:
+        lines.append("ECC wskazuje kosci (najpewniejsze zrodlo, liczniki sprzetowe):")
+        lines += [f"  {d['label'] or d['name']}: naprawione {d['ce']}, nienaprawione {d['ue']}" for d in bad_dimms]
+        return lines
+    if len(pop) == 1:
+        lines.append(f"Zainstalowana jest jedna kosc, wiec to ona: {slot_describe(pop[0])}")
+        return lines
+    addresses = [t["phys"] for t in result.get("top", []) if t["phys"]]
+    ranges = mapped_devices()
+    hits = {}
+    for address in addresses:
+        for mapped in ranges:
+            if mapped["start"] <= address <= mapped["end"] and mapped["handle"]:
+                hits.setdefault(mapped["handle"], []).append(mapped)
+    interleaved = any(m["interleave"] not in ("", "Unknown") for group in hits.values() for m in group)
+    if len(hits) == 1 and not interleaved:
+        handle = next(iter(hits))
+        text = dmidecode("17")
+        match = re.search(rf"^Handle {re.escape(handle)},.*?(?:\n\n|\Z)", text, re.M | re.S)
+        slot = parse_blocks(match.group(0), "Memory Device") if match else []
+        if slot:
+            lines.append("Wg tablic BIOS (SMBIOS) adresy naleza do kosci:")
+            lines.append(f"  {slot_describe(slot[0])}")
+            lines.append("BIOS bywa nieprecyzyjny: potwierdz wynik, testujac te kosc osobno.")
+            return lines
+    lines.append("Bez ECC procesor nie ujawnia, jak adresy rozkladaja sie na kosci, a przy pracy dwukanalowej")
+    lines.append("kolejne bloki adresow leza na roznych kosciach. Programowo nie da sie wiec wskazac kosci.")
+    lines.append("Aby ja znalezc:")
+    lines.append("  1. Zostaw jedna kosc, uruchom ten test. Powtorz dla kazdej kolejno.")
+    lines.append("  2. Kosc z bledami w dowolnym gniezdzie jest uszkodzona.")
+    lines.append("  3. Jesli wszystkie kosci sa dobre pojedynczo, sprawdz gniazdo, plyte i profil XMP/EXPO.")
+    return lines
+
+
+def explain(result, slots):
+    print("\n== Interpretacja")
+    tested, total = result["tested_bytes"], result["total_bytes"]
+    print(f"Sprawdzono {tested / GIB:.2f} GiB z {total / GIB:.2f} GiB ({100 * tested / total:.0f}%). "
+          "Reszte zajmuje system: te czesc sprawdza Memtest86+ z menu startowego.")
+    if not result["errors"]:
+        if result["stopped"]:
+            print("Test przerwano przed koncem: brak bledow w sprawdzonej czesci.")
+        else:
+            print("Nie wykryto bledow pamieci.")
+        return
+    print(f"Wykryto bledow: {result['errors']}, roznych adresow: {result['addresses']}.")
+    if result["phys_available"] and result["phys_lo"]:
+        print(f"Zakres adresow fizycznych: 0x{result['phys_lo']:012x} - 0x{result['phys_hi']:012x}")
+    print("Najczestsze adresy:")
+    for entry in result["top"][:8]:
+        cpus = [str(c) for c in range(32) if (entry["cpu_mask"] >> c) & 1]
+        print(f"  0x{entry['phys']:012x}: {entry['count']} razy, bity 0x{entry['xor']:016x}, CPU {','.join(cpus) or '?'}")
+
+    bits = [b for b, count in enumerate(result["bits"]) if count]
+    lanes = sorted({b // 8 for b in bits})
+    print(f"Uszkodzone bity w slowie 64-bitowym: {', '.join(map(str, bits[:24]))}{' ...' if len(bits) > 24 else ''}")
+    if len(lanes) == 1 and len(bits) <= 8:
+        print(f"Wszystkie w bajcie {lanes[0]} slowa: to zwykle jeden uklad pamieci na kosci.")
+    elif len(lanes) > 4:
+        print("Bledy w wielu bajtach slowa: to raczej problem ogolny (taktowanie, napiecie, kontroler) niz jeden uklad.")
+
+    cpus = result["cpu_errors"]
+    multi = sum(1 for entry in result["top"] if bin(entry["cpu_mask"]).count("1") > 1)
+    if len(cpus) == 1 and result["addresses"] > 1 and os.cpu_count() > 1:
+        print(f"UWAGA: bledy tylko na CPU {next(iter(cpus))}: moze to byc usterka rdzenia, nie pamieci. Uruchom test instrukcji CPU.")
+    elif multi:
+        print("Ten sam adres zawodzi na roznych rdzeniach: przyczyna lezy w pamieci, nie w rdzeniu.")
+
+    persistent = result["persistent"]
+    if persistent and persistent >= result["transient"] and result["addresses"] < 1000:
+        print("Bledy trwale pod stalymi adresami: typowe uszkodzenie komorek kosci.")
+    elif result["addresses"] >= 1000:
+        print("Bledy pod wieloma adresami: sprawdz najpierw XMP/EXPO, napiecie, gniazda i temperature, potem kosci osobno.")
+    else:
+        print("Bledy chwilowe: wartosc po ponownym odczycie byla poprawna. Mozliwe taktowanie, napiecie lub temperatura.")
+
+    print("\n== Ktora kosc")
+    for line in locate(result, slots):
+        print(line)
+
+
+def meminfo_bytes(key):
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith(key + ":"):
+                return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return 0
+
+
+def split_for_address_space(args):
+    """W systemie 32-bitowym proces adresuje ok. 3 GiB: wieksza pamiec dzielimy na kilka procesow.
+    Zwraca liste rozmiarow w MiB albo [None], gdy wystarczy jeden proces z wlasnym doborem rozmiaru."""
+    if struct.calcsize("P") != 4 or "--mb" in args:
+        return [None]
+    total, avail = meminfo_bytes("MemTotal"), meminfo_bytes("MemAvailable")
+    reserve = max(total // 20, 256 << 20)
+    size_mib = max(0, avail - reserve) >> 20
+    if size_mib <= PROCESS_LIMIT_MIB:
+        return [None]
+    count = -(-size_mib // PROCESS_LIMIT_MIB)
+    return [size_mib // count] * count
+
+
+def prefix_output(stream, prefix):
+    for line in stream:
+        print(prefix + line, end="", flush=True)
+
+
+def merge_results(results):
+    """Laczy wyniki kilku procesow w jeden, w formacie pojedynczego aptester-ramtest."""
+    if len(results) == 1:
+        return results[0]
+    merged = dict(results[0])
+    for key in ("tested_bytes", "errors", "persistent", "transient", "addresses"):
+        merged[key] = sum(r[key] for r in results)
+    merged["passes_done"] = min(r["passes_done"] for r in results)
+    merged["stopped"] = any(r["stopped"] for r in results)
+    merged["phys_available"] = all(r["phys_available"] for r in results)
+    lows = [r["phys_lo"] for r in results if r["phys_lo"]]
+    merged["phys_lo"] = min(lows) if lows else 0
+    merged["phys_hi"] = max(r["phys_hi"] for r in results)
+    merged["bits"] = [sum(r["bits"][b] for r in results) for b in range(64)]
+    cpus = {}
+    for r in results:
+        for cpu, count in r["cpu_errors"].items():
+            cpus[cpu] = cpus.get(cpu, 0) + count
+    merged["cpu_errors"] = cpus
+    merged["top"] = sorted((t for r in results for t in r["top"]), key=lambda t: -t["count"])[:32]
+    return merged
+
+
+def main():
+    slots = memory_slots()
+    pop = populated(slots)
+    print(f"Kosci wg BIOS: {len(pop)} z {len(slots)} gniazd")
+    for slot in pop:
+        print(f"  {slot_describe(slot)}")
+    print(flush=True)
+
+    parts = split_for_address_space(sys.argv[1:])
+    if len(parts) > 1:
+        print(f"System 32-bitowy: proces adresuje najwyzej ok. 3 GiB, wiec pamiec jest dzielona na {len(parts)} "
+              f"obszary po {parts[0]} MiB testowane jednoczesnie.", flush=True)
+    with tempfile.TemporaryDirectory(dir="/run/aptester" if os.path.isdir("/run/aptester") else None) as tmp:
+        procs, paths = [], []
+        for index, mib in enumerate(parts):
+            path = os.path.join(tmp, f"result{index}.json")
+            extra = list(sys.argv[1:])
+            if index and "--inject-bit" in extra:
+                # Symulowana usterka tylko w pierwszym obszarze: jeden bit, jak w zwyklym tescie.
+                at = extra.index("--inject-bit")
+                del extra[at:at + 2]
+            args = ["/usr/local/sbin/aptester-ramtest", "--json", path] + extra
+            if mib:
+                args += ["--mb", str(mib), "--threads", str(max(1, (os.cpu_count() or 1) // len(parts)))]
+            procs.append(subprocess.Popen(args, stdout=subprocess.PIPE if len(parts) > 1 else None, text=True))
+            paths.append(path)
+        threads = []
+        for index, proc in enumerate(procs):
+            if proc.stdout:
+                thread = threading.Thread(target=prefix_output, args=(proc.stdout, f"[obszar {index + 1}] "), daemon=True)
+                thread.start()
+                threads.append(thread)
+
+        def forward(signum, _frame):
+            for proc in procs:
+                proc.send_signal(signum)
+        signal.signal(signal.SIGTERM, forward)
+        signal.signal(signal.SIGINT, forward)
+        codes = [proc.wait() for proc in procs]
+        for thread in threads:
+            thread.join(timeout=5)
+        code = max(codes)
+        results = []
+        for path in paths:
+            try:
+                with open(path) as handle:
+                    results.append(json.load(handle))
+            except (OSError, ValueError):
+                results.append(None)
+        result = merge_results(results) if all(results) else None
+    if result is None:
+        print("WYNIK: BLAD (test nie dokonczyl pracy: mozliwe, ze zabilo go jadro przez brak pamieci "
+              f"albo uszkodzona pamiec, kod {code})")
+        return 1
+    explain(result, slots)
+    print()
+    if result["errors"]:
+        print("WYNIK: BLAD")
+        return 1
+    print("WYNIK: PRZERWANO" if result["stopped"] else "WYNIK: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

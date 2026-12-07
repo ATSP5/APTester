@@ -1,0 +1,16 @@
+#!/bin/bash
+# Ekran tty1: stan komputera u gory, konsola root ponizej.
+# Komunikaty jadra ida na tty12, zeby nie zasmiecaly wpisywanych polecen.
+# Statusy systemd z konca startu usuwa odswiezenie ekranu po 20 s.
+# Jadro ignoruje przekierowanie na konsole, ktora jeszcze nie istnieje: otwarcie ja tworzy.
+: < /dev/tty12
+# setterm tego nie potrafi: TIOCLINUX (0x541C), podfunkcja TIOCL_SETKMSGREDIRECT (11), konsola 12.
+python3 -c 'import fcntl; fcntl.ioctl(open("/dev/tty1", "wb", buffering=0), 0x541C, bytes([11, 12]))'
+
+export LANG=C.UTF-8 HOME=/root
+cd /root || exit 1
+tmux -f /etc/aptester/tmux.conf kill-session -t konsola 2>/dev/null
+exec tmux -f /etc/aptester/tmux.conf new-session -s konsola "bash -l; tmux kill-session -t konsola" \
+  \; split-window -b -l 9 /usr/local/sbin/aptester-dashboard \
+  \; select-pane -D \
+  \; run-shell -b "sleep 20; tmux refresh-client"

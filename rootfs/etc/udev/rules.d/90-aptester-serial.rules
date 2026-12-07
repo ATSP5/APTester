@@ -1,0 +1,2 @@
+# Konsola na kazdym konwerterze USB-COM, takze podlaczonym po starcie.
+ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="serial-getty@%k.service"

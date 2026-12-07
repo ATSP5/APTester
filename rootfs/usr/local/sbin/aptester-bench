@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Benchmarki: cpu | ram | gpu | gpu2d | disk URZADZENIE | net INTERFEJS KOMPUTER.
+Wynik konczy tabela. Dysk jest mierzony tylko przy odczycie, zeby nie naruszyc danych."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+results = []
+problems = []
+
+
+def run(cmd, timeout=600, env=None):
+    print(f"$ {' '.join(cmd)}", flush=True)
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                              timeout=timeout, env=env)
+        return proc.returncode, proc.stdout
+    except subprocess.TimeoutExpired:
+        return 124, f"przekroczono limit {timeout} s"
+    except OSError as exc:
+        return 127, str(exc)
+
+
+def number(value):
+    return f"{value:,.1f}".replace(",", " ")
+
+
+def add(name, value, unit):
+    results.append((name, value, unit))
+    print(f"  {name}: {number(value)} {unit}", flush=True)
+
+
+def problem(text):
+    problems.append(text)
+    print(f"BLAD: {text}", flush=True)
+
+
+def number_after(pattern, text):
+    match = re.search(pattern, text)
+    return float(match.group(1)) if match else None
+
+
+def bench_cpu():
+    threads = os.cpu_count() or 1
+    single = multi = None
+    for count, label in ((1, "jeden watek"), (threads, f"{threads} watkow")):
+        code, out = run(["sysbench", "cpu", "--cpu-max-prime=20000", f"--threads={count}", "--time=20", "run"])
+        value = number_after(r"events per second:\s*([\d.]+)", out)
+        if code or value is None:
+            problem(f"sysbench cpu ({label}) nie zadzialal: {out[-200:]}")
+            continue
+        add(f"CPU sysbench, {label}", value, "zdarzen/s")
+        if count == 1:
+            single = value
+        multi = value
+    if single and multi and threads > 1:
+        add("Skalowanie na wszystkie watki", multi / single, "x")
+    code, out = run([shutil.which("7z") or "7zz", "b"], timeout=900)
+    match = re.search(r"^Tot:\s+\d+\s+(\d+)\s+(\d+)", out, re.M)
+    if code or not match:
+        problem(f"7zip nie zadzialal: {out[-200:]}")
+    else:
+        add("7-Zip, ocena laczna", float(match.group(2)), "MIPS")
+
+
+def bench_ram():
+    threads = os.cpu_count() or 1
+    for oper, label in (("read", "odczyt"), ("write", "zapis")):
+        for count in (1, threads):
+            code, out = run(["sysbench", "memory", "--memory-block-size=1M", "--memory-total-size=100000G",
+                             f"--memory-oper={oper}", f"--threads={count}", "--time=10", "run"])
+            value = number_after(r"\(([\d.]+) MiB/sec\)", out)
+            if code or value is None:
+                problem(f"sysbench memory ({oper}) nie zadzialal: {out[-200:]}")
+                continue
+            add(f"RAM {label}, {count} wat.", value, "MiB/s")
+    # mbw rezerwuje dwie tablice podanego rozmiaru. Stale 512 MiB (razem 1 GiB) na starym komputerze
+    # albo przy dzialajacej przegladarce konczylo sie OOM-killerem i zawieszeniem systemu.
+    # Razem najwyzej polowa wolnej pamieci, nie wiecej niz 2 x 512 MiB.
+    with open("/proc/meminfo") as meminfo:
+        available = number_after(r"MemAvailable:\s+(\d+) kB", meminfo.read()) or 0
+    size = max(8, min(512, int(available / 1024 / 4)))
+    code, out = run(["mbw", "-q", "-n", "3", str(size)])
+    for name, label in (("MEMCPY", "kopiowanie memcpy"), ("DUMB", "kopiowanie w petli"), ("MCBLOCK", "kopiowanie blokami")):
+        value = number_after(rf"AVG\s+Method: {name}.*?Copy:\s*([\d.]+) MiB/s", out)
+        if value is not None:
+            add(f"RAM {label}, 1 wat.", value, "MiB/s")
+    if code:
+        problem(f"mbw nie zadzialal: {out[-200:]}")
+
+
+def bench_gpu():
+    code, out = run(["/usr/local/sbin/aptester-gpu-test", "load"], timeout=240)
+    print(out.rstrip(), flush=True)
+    if code:
+        problem("nie udalo sie zaladowac sterownika GPU")
+        return
+    code, out = run(["glmark2-es2-drm", "--off-screen"], timeout=900)
+    renderer = re.search(r"GL_RENDERER:\s*(.+)", out)
+    if renderer:
+        print(f"  Renderer: {renderer.group(1).strip()}")
+    score = number_after(r"glmark2 Score:\s*(\d+)", out)
+    if code or score is None:
+        problem(f"glmark2 nie zadzialal: {out[-300:]}")
+    elif re.search(r"llvmpipe|softpipe", out, re.I):
+        problem(f"renderowanie programowe: wynik {score:.0f} dotyczy CPU, nie karty")
+    else:
+        add("GPU glmark2 (OpenGL ES)", score, "pkt")
+
+    if not shutil.which("memtest_vulkan"):
+        # Wersja archeo (32-bit): memtest_vulkan nie ma wersji 32-bitowej.
+        print("  Przepustowosc VRAM (Vulkan): niedostepna w tej wersji, zobacz 'Benchmark: grafika 2D'.", flush=True)
+        return
+    env = dict(os.environ)
+    if not env.get("APTESTER_ALLOW_SOFTWARE_VULKAN"):
+        drivers = [f"/usr/share/vulkan/icd.d/{f}" for f in os.listdir("/usr/share/vulkan/icd.d") if not f.startswith("lvp_icd")]
+        env["VK_DRIVER_FILES"] = ":".join(drivers)
+    with tempfile.TemporaryDirectory(dir="/run/aptester") as tmp:
+        os.chdir(tmp)
+        code, out = run(["timeout", "-s", "INT", "-k", "15", "20", "memtest_vulkan", "1"], timeout=60, env=env)
+        os.chdir("/")
+    lines = re.findall(r"written:\s*[\d.]+GB\s*([\d.]+)GB/sec\s*checked:\s*[\d.]+GB\s*([\d.]+)GB/sec", out)
+    if lines:
+        add("VRAM zapis (Vulkan)", float(lines[-1][0]), "GB/s")
+        add("VRAM odczyt z weryfikacja (Vulkan)", float(lines[-1][1]), "GB/s")
+    else:
+        print("  Przepustowosc VRAM: brak sterownika Vulkan dla tej karty, pominieto.", flush=True)
+    if "Error found" in out:
+        problem("podczas pomiaru wykryto bledy VRAM: uruchom test 'GPU: pamiec VRAM'")
+
+
+def bench_gpu2d():
+    code, out = run(["/usr/local/sbin/aptester-gpu-test", "load"], timeout=240)
+    print(out.rstrip(), flush=True)
+    if code:
+        print("  Sterownik karty nie zadzialal: pomiar przez obraz z firmware (VESA/UEFI), jesli jest.", flush=True)
+    code, out = run(["/usr/local/sbin/aptester-gfx2d", "bench", "--seconds", "2"], timeout=300)
+    print(out.rstrip(), flush=True)
+    if code not in (0, 1) or "== Wyniki" not in out:
+        problem("pomiar grafiki 2D nie zadzialal (brak obrazu lub bufora ramki)")
+        return
+    if code == 1:
+        problem("pomiar grafiki 2D wykazal blad (szczegoly powyzej)")
+    for line in out.split("== Wyniki", 1)[1].splitlines():
+        match = re.match(r"(\S.*?)\s{2,}([\d.]+) (\S+)$", line)
+        if match:
+            results.append((f"2D: {match.group(1)}", float(match.group(2)), match.group(3)))
+
+
+def bench_disk(dev):
+    tests = (
+        ("Odczyt sekwencyjny, 1 MiB, kolejka 8", "read", "1M", 8, "bw"),
+        ("Odczyt losowy, 4 KiB, kolejka 1", "randread", "4k", 1, "iops"),
+        ("Odczyt losowy, 4 KiB, kolejka 32", "randread", "4k", 32, "iops"),
+    )
+    for label, mode, bs, depth, metric in tests:
+        code, out = run(["fio", "--name=bench", f"--filename={dev}", "--readonly", f"--rw={mode}", f"--bs={bs}",
+                         "--direct=1", "--ioengine=libaio", f"--iodepth={depth}", "--runtime=20", "--time_based",
+                         "--output-format=json"], timeout=120)
+        try:
+            job = json.loads(out[out.index("{"):])["jobs"][0]["read"]
+        except (ValueError, KeyError, IndexError):
+            problem(f"fio ({label}) nie zadzialal: {out[-200:]}")
+            continue
+        if code:
+            problem(f"fio ({label}) zakonczony kodem {code}")
+        if metric == "bw":
+            add(label, job["bw"] / 1024, "MiB/s")
+        else:
+            add(label, job["iops"], "IOPS")
+            latency = job.get("clat_ns", {}).get("mean")
+            if latency:
+                add(f"{label}: srednie opoznienie", latency / 1000, "us")
+    print("Zapis nie jest mierzony: wymagalby nadpisania danych na dysku.", flush=True)
+
+
+def bench_net(iface, peer):
+    speed = open(f"/sys/class/net/{iface}/speed").read().strip() if os.path.exists(f"/sys/class/net/{iface}/speed") else "?"
+    print(f"Interfejs {iface}, lacze {speed} Mb/s", flush=True)
+    if not peer:
+        problem("podaj komputer z uruchomionym iperf3 -s albo uzyj pomiaru z przegladarki w panelu")
+        return
+    for flags, label in (([], "LAN wysylanie"), (["-R"], "LAN odbieranie")):
+        code, out = run(["iperf3", "-c", peer, "-t", "15", "-J"] + flags, timeout=60)
+        try:
+            data = json.loads(out)
+            add(label, data["end"]["sum_received"]["bits_per_second"] / 1e6, "Mb/s")
+            sent = data["end"].get("sum_sent", {})
+            if "retransmits" in sent:
+                add(f"{label}: retransmisje", sent["retransmits"], "szt.")
+        except (ValueError, KeyError):
+            problem(f"iperf3 nie zadzialal (czy na {peer} dziala iperf3 -s?)")
+            print(out[-300:])
+    code, out = run(["ping", "-I", iface, "-c", "100", "-i", "0.05", peer], timeout=60)
+    rtt = re.search(r"= [\d.]+/([\d.]+)/", out)
+    if rtt:
+        add("LAN opoznienie (ping)", float(rtt.group(1)), "ms")
+
+
+def main():
+    args = sys.argv[1:]
+    kind = args[0] if args else ""
+    if kind == "cpu":
+        bench_cpu()
+    elif kind == "ram":
+        bench_ram()
+    elif kind == "gpu2d":
+        bench_gpu2d()
+    elif kind == "gpu":
+        bench_gpu()
+    elif kind == "disk" and len(args) == 2:
+        bench_disk(args[1])
+    elif kind == "net" and len(args) >= 2:
+        bench_net(args[1], args[2] if len(args) > 2 else "")
+    else:
+        print(__doc__)
+        return 2
+    print("\n== Wyniki")
+    width = max((len(r[0]) for r in results), default=0)
+    for name, value, unit in results:
+        print(f"{name:<{width}}  {number(value):>12} {unit}")
+    print("Wyniki sa do porownan miedzy komputerami i przed/po naprawie. Program nie ma bazy wynikow wzorcowych.")
+    if problems or not results:
+        print("WYNIK: BLAD")
+        return 1
+    print("WYNIK: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

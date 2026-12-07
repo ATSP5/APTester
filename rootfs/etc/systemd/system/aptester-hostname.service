@@ -1,0 +1,14 @@
+[Unit]
+Description=APTester: unikalna nazwa hosta z adresu MAC
+DefaultDependencies=no
+After=systemd-udev-trigger.service local-fs.target
+Before=network-pre.target systemd-networkd.service systemd-resolved.service avahi-daemon.service nmbd.service wsdd2.service ssh.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/aptester-hostname
+
+[Install]
+WantedBy=sysinit.target

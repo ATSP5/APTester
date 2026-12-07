@@ -1,0 +1,12 @@
+[Unit]
+Description=APTester: panel WWW (port 80)
+After=network.target
+
+[Service]
+ExecStart=/usr/local/lib/aptester/panel.py
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

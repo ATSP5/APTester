@@ -1,0 +1,32 @@
+[Unit]
+Description=APTester: panel na monitorze (pozycja menu "pelna grafika")
+ConditionKernelCommandLine=aptester.gui
+After=systemd-user-sessions.service aptester-panel.service aptester-dashboard.service
+Conflicts=getty@tty7.service
+StartLimitIntervalSec=120
+StartLimitBurst=2
+
+[Service]
+User=kiosk
+PAMName=aptester-gui
+UtmpIdentifier=tty7
+UtmpMode=user
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+Environment=XDG_SEAT=seat0 XDG_VTNR=7 XDG_SESSION_TYPE=wayland LANG=C.UTF-8
+Environment=WLR_NO_HARDWARE_CURSORS=1 WLR_RENDERER_ALLOW_SOFTWARE=1 XKB_DEFAULT_LAYOUT=pl
+# Bez tego przegladarka dziala, ale monitor zostaje na konsoli z tty1.
+ExecStartPre=+/usr/bin/chvt 7
+ExecStart=/usr/local/sbin/aptester-gui
+Restart=on-failure
+RestartSec=5
+# Gdy grafika nie wystartuje, na monitorze zostaje konsola z tty1.
+ExecStopPost=+/usr/bin/chvt 1
+
+[Install]
+WantedBy=multi-user.target

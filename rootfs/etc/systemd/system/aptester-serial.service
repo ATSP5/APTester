@@ -1,0 +1,11 @@
+[Unit]
+Description=APTester: konsola na portach COM z plyty glownej
+After=systemd-udev-settle.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/aptester-serial
+
+[Install]
+WantedBy=multi-user.target

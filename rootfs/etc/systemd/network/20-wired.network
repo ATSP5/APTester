@@ -1,0 +1,19 @@
+# Kazda przewodowa karta: DHCP, a bez serwera DHCP (kabel wprost do laptopa) adres 169.254.x.x.
+[Match]
+Type=ether
+Name=en* eth*
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=yes
+LinkLocalAddressing=yes
+IPv6AcceptRA=yes
+LLMNR=yes
+MulticastDNS=no
+
+[DHCPv4]
+SendHostname=yes
+UseHostname=no
+ClientIdentifier=mac

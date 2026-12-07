@@ -1,0 +1,14 @@
+[Unit]
+Description=APTester: terminal dla panelu na lokalnym monitorze
+After=network.target
+
+[Service]
+# Tylko petla zwrotna: z sieci niedostepny, dlatego bez hasla.
+ExecStart=/usr/local/bin/ttyd -i lo -W -p 7682 -t titleFixed=APTester /bin/bash -l
+Environment=HOME=/root
+WorkingDirectory=/root
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

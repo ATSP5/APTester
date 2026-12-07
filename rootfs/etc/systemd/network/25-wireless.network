@@ -1,0 +1,16 @@
+# Wi-Fi konfiguruje polecenie "wifi". Stale IP zapisuje ono w /run/systemd/network.
+[Match]
+Type=wlan
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+LLMNR=yes
+MulticastDNS=no
+
+[DHCPv4]
+SendHostname=yes
+UseHostname=no

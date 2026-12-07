@@ -1,0 +1,84 @@
+#!/bin/bash
+# Pelny test CPU: instrukcje na kazdym watku, potem obciazenie z pomiarem temperatury,
+# taktowania, ograniczen termicznych i bledow sprzetowych (MCE).
+source /usr/local/lib/aptester/common.sh
+failed=0
+warned=0
+mark=$(kernel_mark)
+throttle0=$(throttle_total)
+read -r ce0 ue0 < <(edac_totals)
+
+echo "== 1/3 Instrukcje: kazdy watek po kolei"
+aptester-isa || failed=1
+
+echo
+echo "== 2/3 Instrukcje pod obciazeniem: wszystkie watki naraz, 60 s"
+aptester-isa --parallel --seconds 60 | grep -vE '^  (OK|brak) '
+((PIPESTATUS[0])) && failed=1
+
+echo
+echo "== 3/3 Obciazenie z weryfikacja obliczen: 120 s"
+idle_temp=$(cpu_temp)
+stress-ng --cpu 0 --cpu-method all --verify --timeout 120s --metrics-brief &
+stress=$!
+trap 'kill "$stress" 2>/dev/null' TERM INT
+peak=0
+minfreq=0
+samples=0
+while kill -0 "$stress" 2>/dev/null; do
+  sleep 5
+  kill -0 "$stress" 2>/dev/null || break
+  temp=$(cpu_temp)
+  freq=$(cpu_freq_avg)
+  [[ -n $temp ]] && ((temp > peak)) && peak=$temp
+  if [[ -n $freq ]]; then
+    ((minfreq == 0 || freq < minfreq)) && minfreq=$freq
+  fi
+  ((samples++ % 6 == 0)) && echo "  temperatura: ${temp:-brak czujnika} C, srednie taktowanie: ${freq:-?} MHz"
+done
+wait "$stress"
+rc=$?
+trap - TERM INT
+if ((rc != 0)); then
+  echo "BLAD: stress-ng zakonczony kodem $rc (weryfikacja obliczen albo awaria procesu)"
+  failed=1
+fi
+
+echo
+echo "== Podsumowanie"
+[[ -n $idle_temp ]] && echo "Temperatura przed obciazeniem: $idle_temp C, najwyzsza pod obciazeniem: $peak C"
+[[ -z $idle_temp ]] && echo "Temperatura: brak czujnika (normalne w maszynie wirtualnej)"
+((minfreq > 0)) && echo "Najnizsze srednie taktowanie pod obciazeniem: $minfreq MHz"
+if ((peak >= 100)); then
+  echo "BLAD: temperatura $peak C: sprawdz chlodzenie i paste termoprzewodzaca"
+  failed=1
+elif ((peak >= 90)); then
+  echo "UWAGA: temperatura $peak C jest wysoka"
+  warned=1
+fi
+throttled=$(($(throttle_total) - throttle0))
+echo "Ograniczenia termiczne podczas testu: $throttled"
+if ((throttled > 0)); then
+  echo "UWAGA: procesor zwalnial z powodu temperatury"
+  warned=1
+fi
+mce=$(kernel_errors_since "$mark" 'machine check|mce: .*hardware error|hardware error')
+if [[ -n $mce ]]; then
+  echo "BLAD: bledy sprzetowe procesora (MCE) w dzienniku jadra:"
+  echo "$mce" | tail -n 20
+  ras-mc-ctl --errors 2>/dev/null | tail -n 20
+  failed=1
+else
+  echo "Bledy sprzetowe MCE podczas testu: 0"
+fi
+read -r ce1 ue1 < <(edac_totals)
+if ((ce1 != ce0 || ue1 != ue0)); then
+  echo "UWAGA: nowe bledy ECC podczas testu: naprawione $((ce1 - ce0)), nienaprawione $((ue1 - ue0))"
+  warned=1
+fi
+
+if ((failed)); then
+  echo "WYNIK: BLAD"
+  exit 1
+fi
+((warned)) && echo "WYNIK: OK, z uwagami" || echo "WYNIK: OK"

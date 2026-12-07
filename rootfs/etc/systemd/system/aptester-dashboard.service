@@ -1,0 +1,21 @@
+[Unit]
+Description=APTester: stan komputera i konsola na monitorze (tty1)
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+# Jak getty: start po zakonczeniu pozostalych zadan, zeby statusy systemd nie wchodzily na konsole.
+Type=idle
+ExecStart=/usr/local/sbin/aptester-console
+Environment=TERM=linux
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

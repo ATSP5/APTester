@@ -1,0 +1,8 @@
+// Panel na monitorze (cage przez libseat/logind) aktywuje swoja sesje na tty7.
+// W systemd 252 (wersja archeo, Debian 12) logind wymaga do tego uprawnienia chvt.
+// Wersja glowna (systemd 257) nie ma polkit: tam wlasciciel sesji moze ja aktywowac sam.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.login1.chvt" && subject.user == "kiosk") {
+        return polkit.Result.YES;
+    }
+});

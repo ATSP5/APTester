@@ -1,0 +1,11 @@
+[Unit]
+Description=APTester: sterowniki czujnikow temperatury i napiec
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Moduly bez pasujacego sprzetu po prostu sie nie zaladuja.
+ExecStart=-/bin/sh -c 'for m in coretemp k10temp nct6775 it87 drivetemp i2c-dev; do modprobe -q "$m"; done; true'
+
+[Install]
+WantedBy=multi-user.target

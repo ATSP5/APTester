@@ -1,0 +1,6 @@
+#!/bin/bash
+# Konsola na portach COM, ktore fizycznie istnieja (type 0 oznacza brak ukladu).
+for port in /sys/class/tty/ttyS*; do
+  [[ $(cat "$port/type" 2>/dev/null) =~ ^[1-9] ]] || continue
+  systemctl start --no-block "serial-getty@${port##*/}.service"
+done

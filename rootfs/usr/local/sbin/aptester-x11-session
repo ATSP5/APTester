@@ -1,0 +1,5 @@
+#!/bin/bash
+# Sesja X11 zapasowej grafiki (wersja archeo, karty bez PRIME import), uruchamiana przez xinit z aptester-gui.
+# Menedzer okien rozciaga przegladarke na caly ekran; koniec przegladarki konczy Xorg.
+matchbox-window-manager -use_titlebar no &
+exec "$@"

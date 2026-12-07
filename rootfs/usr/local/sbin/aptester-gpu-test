@@ -1,0 +1,450 @@
+#!/bin/bash
+# Testy GPU. Laduje sterowniki na zadanie: uszkodzona karta moze przy tym zawiesic jadro,
+# a ostatnie komunikaty wyjda przez netconsole.
+#   aptester-gpu-test [render]    sterownik i krotki test renderowania
+#   aptester-gpu-test vram        test pamieci karty (memtest_vulkan)
+#   aptester-gpu-test stress      dlugie obciazenie z pomiarem temperatury
+#   aptester-gpu-test scene [opcje aptester-gpu3d]
+#                                 sceny 3D na monitorze, coraz trudniejsze, az do 1 FPS
+#   aptester-gpu-test load        tylko zaladowanie sterownika
+#   aptester-gpu-test 2d-info|2d-patterns|2d-bench|2d-vram [--driver=card|none] [--seconds=N] [--mb=N]
+#                                 grafika 2D: wyjscia i monitory, obrazy testowe, wydajnosc bufora ramki,
+#                                 pamiec przez bufory ramki (dziala tez na kartach bez 3D i w trybie VESA)
+source /usr/local/lib/aptester/common.sh
+ACTION=${1:-render}
+GPU_ERRORS='gpu reset|ring .*timeout|\*error\*|vm_l2_protection|page fault|xid|gpu hang|gpu fault|fence .*timeout|vram.*(lost|error)|ras .*error|nouveau .*(error|fault)'
+failed=0
+
+load_drivers() {
+  local found=0 dev addr vendor mods
+  for dev in /sys/bus/pci/devices/*; do
+    [[ $(<"$dev/class") == 0x03* ]] || continue
+    found=1
+    addr=${dev##*/}
+    echo "== $(lspci -nn -s "$addr")"
+
+    vendor=$(od -An -tx2 -N2 "$dev/config" | tr -d ' ')
+    if [[ $vendor == ffff || -z $vendor ]]; then
+      echo "BLAD: karta nie odpowiada na magistrali PCI (odczyt konfiguracji: ${vendor:-brak})"
+      failed=1
+      continue
+    fi
+
+    if [[ -e $dev/driver ]]; then
+      echo "Sterownik juz zaladowany: $(basename "$(readlink "$dev/driver")")"
+    else
+      mapfile -t mods < <(modprobe -R "$(<"$dev/modalias")" 2>/dev/null)
+      if ((${#mods[@]} == 0)); then
+        echo "UWAGA: brak sterownika dla tej karty"
+        failed=1
+        continue
+      fi
+      echo "Ladowanie sterownika: ${mods[*]}"
+      timeout 120 modprobe -a "${mods[@]}" || { echo "BLAD: nie udalo sie zaladowac sterownika"; failed=1; }
+    fi
+  done
+
+  if ((found == 0)); then
+    echo "BLAD: nie wykryto zadnej karty graficznej na magistrali PCI"
+    echo "WYNIK: BLAD"
+    exit 1
+  fi
+  udevadm settle --timeout=30
+}
+
+require_drm() {
+  echo
+  echo "== Urzadzenia DRM"
+  local cards=(/sys/class/drm/card[0-9])
+  if ((${#cards[@]} == 0)); then
+    echo "BLAD: sterownik nie utworzyl urzadzenia DRM"
+    echo "WYNIK: BLAD"
+    exit 1
+  fi
+  printf '%s\n' "${cards[@]##*/}"
+}
+
+gpu_sensors() {  # jeden wiersz dla kazdej karty: temperatura, obciazenie, pamiec
+  local card dev hw value line
+  for card in /sys/class/drm/card[0-9]; do
+    dev=$card/device
+    line="${card##*/}:"
+    for hw in "$dev"/hwmon/hwmon*; do
+      [[ -r $hw/temp1_input ]] && { read -r value < "$hw/temp1_input"; line+=" $((value / 1000)) C"; }
+      [[ -r $hw/power1_average ]] && { read -r value < "$hw/power1_average"; line+=" $((value / 1000000)) W"; }
+      [[ -r $hw/fan1_input ]] && { read -r value < "$hw/fan1_input"; line+=" wentylator $value obr/min"; }
+    done
+    [[ -r $dev/gpu_busy_percent ]] && { read -r value < "$dev/gpu_busy_percent"; line+=" obciazenie $value%"; }
+    [[ -r $dev/mem_info_vram_used && -r $dev/mem_info_vram_total ]] && \
+      line+=" VRAM $(($(<"$dev/mem_info_vram_used") / 1048576))/$(($(<"$dev/mem_info_vram_total") / 1048576)) MiB"
+    echo "  $line"
+  done
+}
+
+gpu_max_temp() {
+  local file value max=0
+  for file in /sys/class/drm/card[0-9]/device/hwmon/hwmon*/temp1_input; do
+    read -r value < "$file" 2>/dev/null || continue
+    ((value > max)) && max=$value
+  done
+  echo $((max / 1000))
+}
+
+ras_errors() {  # sprzetowe liczniki bledow pamieci i GPU (AMD)
+  local file text
+  for file in /sys/class/drm/card[0-9]/device/ras/*_err_count; do
+    text=$(tr '\n' ' ' < "$file" 2>/dev/null)
+    [[ $text =~ ue:\ *([0-9]+)\ *ce:\ *([0-9]+) ]] || continue
+    ((BASH_REMATCH[1] > 0 || BASH_REMATCH[2] > 0)) && echo "  ${file##*/}: $text"
+  done
+}
+
+report_kernel() {  # wiersz startowy dziennika
+  local errors
+  errors=$(kernel_errors_since "$1" "$GPU_ERRORS")
+  echo
+  if [[ -n $errors ]]; then
+    echo "BLAD: nowe bledy GPU w dzienniku jadra:"
+    echo "$errors" | tail -n 30
+    failed=1
+  else
+    echo "Nowe bledy GPU w dzienniku jadra: 0"
+  fi
+  local ras
+  ras=$(ras_errors)
+  if [[ -n $ras ]]; then
+    echo "BLAD: liczniki bledow sprzetowych karty (RAS):"
+    echo "$ras"
+    failed=1
+  fi
+}
+
+finish() {
+  if ((failed)); then
+    echo "WYNIK: BLAD"
+    exit 1
+  fi
+  echo "WYNIK: OK"
+  exit 0
+}
+
+action_render() {
+  local start output rc
+  start=$(kernel_mark)
+  load_drivers
+  echo
+  echo "== Bledy i ostrzezenia GPU w dzienniku jadra (od startu systemu)"
+  dmesg --level=emerg,alert,crit,err,warn | grep -Ei 'drm|amdgpu|radeon|nouveau|i915|gpu|vram' | tail -n 40 || true
+  echo "(nowych wierszy w dzienniku: $(($(kernel_mark) - start)))"
+  require_drm
+  echo
+  echo "== Test renderowania (glmark2, poza ekranem)"
+  output=$(timeout 240 glmark2-es2-drm --off-screen -b build:duration=10 -b texture:duration=10 -b shading:duration=10 2>&1)
+  rc=$?
+  echo "$output"
+  if ((rc != 0)); then
+    echo "BLAD: test renderowania zakonczony kodem $rc"
+    failed=1
+  elif grep -qi 'llvmpipe\|softpipe' <<< "$output"; then
+    echo "UWAGA: renderowanie programowe - GPU nie bylo uzywane"
+    failed=1
+  fi
+  finish
+}
+
+action_stress() {
+  local start seconds output rc pid peak=0 temp rounds
+  seconds=${APTESTER_GPU_STRESS_SECONDS:-600}
+  start=$(kernel_mark)
+  load_drivers
+  require_drm
+  echo
+  echo "== Obciazenie renderowaniem: $seconds s"
+  gpu_sensors
+  rounds=$((seconds / 3))
+  output=/run/aptester/gpu-stress-$$.log
+  timeout $((seconds + 240)) glmark2-es2-drm --off-screen -b "shading:duration=$rounds" -b "texture:duration=$rounds" -b "build:duration=$rounds" > "$output" 2>&1 &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null; rm -f "$output"' TERM INT
+  local elapsed=0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 5
+    elapsed=$((elapsed + 5))
+    temp=$(gpu_max_temp)
+    ((temp > peak)) && peak=$temp
+    ((elapsed % 30 == 0)) && { echo "  po $elapsed s:"; gpu_sensors; }
+  done
+  wait "$pid"
+  rc=$?
+  trap - TERM INT
+  tail -n 12 "$output"
+  if ((rc != 0)); then
+    echo "BLAD: renderowanie przerwane, kod $rc"
+    failed=1
+  elif grep -qi 'llvmpipe\|softpipe' "$output"; then
+    echo "UWAGA: renderowanie programowe - GPU nie bylo uzywane"
+    failed=1
+  fi
+  rm -f "$output"
+  ((peak > 0)) && echo "Najwyzsza temperatura karty: $peak C"
+  if ((peak >= 100)); then
+    echo "BLAD: temperatura $peak C: sprawdz wentylatory i radiator"
+    failed=1
+  elif ((peak >= 90)); then
+    echo "UWAGA: temperatura $peak C jest wysoka"
+  fi
+  report_kernel "$start"
+  finish
+}
+
+# Tylko prawdziwe karty: programowy lavapipe sprawdzalby RAM i dawal mylace "OK".
+vulkan_env() {
+  if [[ -n ${APTESTER_ALLOW_SOFTWARE_VULKAN:-} ]]; then
+    unset VK_DRIVER_FILES
+    return
+  fi
+  local files=() file
+  for file in /usr/share/vulkan/icd.d/*.json; do
+    [[ ${file##*/} == lvp_icd* ]] || files+=("$file")
+  done
+  VK_DRIVER_FILES=$(IFS=:; echo "${files[*]}")
+  export VK_DRIVER_FILES
+}
+
+action_vram() {
+  local start seconds work label=1 tested=0 timed_out=0 log rc size pid first
+  seconds=${APTESTER_VRAM_SECONDS:-360}
+  start=$(kernel_mark)
+  # Programowy Vulkan sluzy tylko do testow samego programu i nie wymaga karty.
+  [[ -n ${APTESTER_ALLOW_SOFTWARE_VULKAN:-} ]] || { load_drivers; require_drm; }
+  vulkan_env
+  work=$(mktemp -d /run/aptester/vram.XXXXXX)
+  cd "$work" || exit 1
+  trap 'kill "$pid" 2>/dev/null; cd /; rm -rf "$work"; echo "WYNIK: PRZERWANO"; exit 143' TERM INT
+  echo
+  echo "== Test pamieci karty (memtest_vulkan), $seconds s na karte"
+  while ((label <= 8)); do
+    log=$work/karta$label.log
+    # Bez rozmiaru program bierze cala dostepna pamiec. Gdy sterownik jej nie przydzieli, program
+    # konczy sie przed startem testu: wtedy kolejne proby z coraz mniejszym obszarem.
+    for size in "" 34359738368 17179869184 8589934592 4294967296 2147483648 1073741824 536870912; do
+      timeout -s INT -k 15 "$seconds" memtest_vulkan "$label" $size > "$log" 2>&1 < /dev/null &
+      pid=$!
+      wait "$pid"
+      rc=$?
+      grep -q 'Standard 5-minute test of' "$log" && break
+      ((rc == 124 || rc == 137)) && break
+    done
+    if ! grep -q 'Standard 5-minute test of' "$log"; then
+      if ((rc == 124 || rc == 137)); then
+        # Dalsze karty nie istnieja wtedy, gdy program sam konczy sie bledem. Limit czasu to co innego: karta milczy.
+        echo "BLAD: karta nr $label: program nie zaczal testu w ciagu $seconds s. Mozliwe zawieszenie sterownika lub karty."
+        tail -n 8 "$log" | cut -c1-200
+        failed=1
+        timed_out=1
+      elif ((label == 1)); then
+        echo "Program nie uruchomil testu na zadnej karcie (kod $rc):"
+        tail -n 8 "$log" | cut -c1-200
+      fi
+      break
+    fi
+    tested=$((tested + 1))
+    first=$(grep -m1 'Standard 5-minute test of' "$log" | sed 's/.*test of //')
+    echo
+    echo "--- Karta: $first"
+    grep -E 'heap size|Testing|Standard 5-minute test (PASS|fail)' "$log" | grep -v 'test of' | cut -c1-160 | head -n 8
+    grep -E 'iteration\.' "$log" | tail -n 1 | cut -c1-160
+    if grep -q 'Error found' "$log"; then
+      failed=1
+      echo "BLAD: wykryto bledy pamieci karty: $(grep -c 'Error found' "$log") serii."
+      echo "Pierwsze serie:"
+      grep -m 3 -A 9 'Error found' "$log" | cut -c1-120
+      echo
+      echo "Zakresy adresow z bledami:"
+      grep 'Errors address range' "$log" | sed -E 's/.*range: ([^ ]+).*/\1/' | sort | uniq -c | sort -rn | head -n 10
+      if (($(grep -c 'Error found' "$log") < 2)); then
+        echo "Jedna seria nie wystarczy, by ocenic przyczyne: powtorz test. Bledy pod tym samym adresem wskazuja uklad pamieci, a pod roznymi temperature lub zasilanie."
+      elif [[ $(grep 'Errors address range' "$log" | sed -E 's/.*range: ([^ ]+).*/\1/' | sort -u | wc -l) -le 3 ]]; then
+        echo "Bledy pod stalymi adresami: typowe uszkodzenie ukladu pamieci."
+      else
+        echo "Bledy pod zmiennymi adresami: mozliwe przegrzanie, podkrecanie albo niestabilne zasilanie pamieci."
+      fi
+      echo "Tabela SinglIdx wskazuje numery bitow: te same bity w wielu seriach to zwykle jeden uklad lub jego polaczenie."
+    elif ! grep -q 'iteration\.' "$log"; then
+      echo "BLAD: test nie wykonal zadnej iteracji"
+      failed=1
+    elif ((rc != 124)); then
+      # Test konczy tylko limit czasu: wczesniejsze wyjscie to np. utrata urzadzenia przez sterownik.
+      echo "BLAD: test przerwany przed czasem (kod $rc):"
+      grep -E 'Runtime error|lost|failed' "$log" | tail -n 5 | cut -c1-200
+      failed=1
+    else
+      echo "Nie wykryto bledow pamieci w przydzielonym obszarze."
+    fi
+    label=$((label + 1))
+  done
+  trap - TERM INT
+  cd /
+  rm -rf "$work"
+  if ((tested == 0 && !timed_out)); then
+    echo
+    echo "BLAD: nie mozna przetestowac VRAM. Powod podaje komunikat programu powyzej, najczesciej to brak sterownika Vulkan dla tej karty."
+    echo "Vulkan z otwartych sterownikow dziala na kartach AMD od GCN, Intel od Gen8 i czesci kart NVIDIA (NVK)."
+    failed=1
+  fi
+  report_kernel "$start"
+  echo "Program sprawdza pamiec, ktora przydzieli mu sterownik: zwykle wiekszosc VRAM, nie cala."
+  finish
+}
+
+# Gniazdo Wayland panelu na monitorze (pozycja "pelna grafika"): okno testu pojawia sie wtedy nad panelem.
+gui_wayland_socket() {
+  local uid sock
+  systemctl is-active -q aptester-gui 2>/dev/null || return 0
+  uid=$(id -u kiosk 2>/dev/null) || return 0
+  for sock in /run/user/"$uid"/wayland-*; do
+    [[ -S $sock ]] && { echo "$sock"; return 0; }
+  done
+}
+
+# Zapasowa grafika X11 panelu (wersja archeo, karty bez PRIME import): plik Xauthority uzytkownika kiosk.
+gui_x11_auth() {
+  local uid
+  systemctl is-active -q aptester-gui 2>/dev/null || return 0
+  uid=$(id -u kiosk 2>/dev/null) || return 0
+  pgrep -u kiosk -x Xorg >/dev/null && [[ -S /tmp/.X11-unix/X0 && -f /run/user/$uid/Xauthority ]] \
+    && echo "/run/user/$uid/Xauthority"
+}
+
+action_scene() {
+  local start log rc=0 pid tailpid vt="" sock xauth peak
+  local -a envs
+  start=$(kernel_mark)
+  load_drivers
+  require_drm
+  echo
+  echo "== Sceny 3D na monitorze: szescian, czajnik, czaszka, potem coraz wiecej obiektow az do 1 FPS"
+  sock=$(gui_wayland_socket)
+  if [[ -n $sock ]]; then
+    envs=(SDL_VIDEO_DRIVER=wayland "XDG_RUNTIME_DIR=${sock%/*}" "WAYLAND_DISPLAY=${sock##*/}")
+    echo "Obraz: okno nad panelem na monitorze (Wayland). Po tescie panel wraca."
+  elif xauth=$(gui_x11_auth) && [[ -n $xauth ]]; then
+    envs=(SDL_VIDEO_DRIVER=x11 DISPLAY=:0 "XAUTHORITY=$xauth")
+    echo "Obraz: okno nad panelem na monitorze (X11). Po tescie panel wraca."
+  else
+    envs=(SDL_VIDEO_DRIVER=kmsdrm)
+    # Pusta konsola: klawisze wcisniete w oknie testu nie trafia do powloki na tty1.
+    vt=$(fgconsole 2>/dev/null || true)
+    chvt 8 2>/dev/null || true
+    echo "Obraz: pelny ekran na monitorze (KMS). Esc na klawiaturze komputera przerywa test."
+  fi
+  log=$(mktemp /run/aptester/gpu3d.XXXXXX)
+  env "${envs[@]}" /usr/local/sbin/aptester-gpu3d "$@" > "$log" 2>&1 < /dev/null &
+  pid=$!
+  trap 'kill -TERM "$pid" 2>/dev/null' TERM INT
+  tail -n +1 -f --pid="$pid" "$log" &
+  tailpid=$!
+  # wait przerywa sygnal z panelu: program konczy wtedy etap i zapisuje wyniki, wiec czekamy dalej.
+  while :; do
+    wait "$pid"
+    rc=$?
+    kill -0 "$pid" 2>/dev/null || break
+  done
+  wait "$tailpid" 2>/dev/null
+  trap - TERM INT
+  [[ -n $vt ]] && chvt "$vt" 2>/dev/null
+  echo
+  case $rc in
+    0) echo "Test zakonczony: osiagnieto docelowy FPS." ;;
+    1) echo "UWAGA: test zakonczony przed osiagnieciem docelowego FPS (limit czasu lub liczby obiektow)." ;;
+    3) rm -f "$log"; echo "WYNIK: PRZERWANO"; exit 143 ;;
+    4) echo "BLAD: test przerwany, bo karta przekroczyla 105 C: sprawdz wentylatory i radiator"; failed=1 ;;
+    *) echo "BLAD: program testu zakonczyl sie kodem $rc (blad sterownika, OpenGL lub zawieszenie karty)"; failed=1 ;;
+  esac
+  if [[ -z ${APTESTER_ALLOW_SOFTWARE_GL:-} ]] && grep -qiE '^== Karta: .*(llvmpipe|softpipe)' "$log"; then
+    echo "UWAGA: renderowanie programowe - GPU nie bylo uzywane"
+    failed=1
+  fi
+  peak=$(sed -n 's/^Najwyzsza temperatura karty: \([0-9]*\) C$/\1/p' "$log" | tail -n 1)
+  if [[ -n $peak ]] && ((peak >= 100)); then
+    echo "BLAD: temperatura $peak C: sprawdz wentylatory i radiator"
+    failed=1
+  elif [[ -n $peak ]] && ((peak >= 90)); then
+    echo "UWAGA: temperatura $peak C jest wysoka"
+  fi
+  rm -f "$log"
+  report_kernel "$start"
+  finish
+}
+
+# Grafika 2D (aptester-gfx2d): obraz, bufor ramki, odswiezanie, pamiec przez bufory ramki.
+# --driver=card laduje sterownik karty (jak testy 3D), --driver=none zostaje przy obrazie z firmware (VESA/UEFI).
+action_2d() {
+  local sub=$1 driver=card vt="" start rc a
+  local -a args=()
+  shift
+  for a in "$@"; do
+    case $a in
+      --driver=*) driver=${a#*=} ;;
+      --seconds=*) args+=(--seconds "${a#*=}") ;;
+      --mb=*) args+=(--mb "${a#*=}") ;;
+      --inject-bit=*) args+=(--inject-bit "${a#*=}") ;;
+      --device=*) args+=(--device "${a#*=}") ;;
+    esac
+  done
+  start=$(kernel_mark)
+  if [[ $driver == card ]]; then
+    load_drivers
+    # Brak sterownika to dla 2D nie koniec: zostaje obraz z firmware (simpledrm, VESA).
+    if ((failed)); then
+      echo "UWAGA: sterownik karty nie zadzialal, test 2D idzie przez obraz z firmware (VESA/UEFI), jesli jest."
+      failed=0
+    fi
+  else
+    echo "Bez ladowania sterownika karty: obraz z firmware (VESA w BIOS, GOP w UEFI)."
+  fi
+  echo
+  echo "== Wyjscia obrazu i monitory"
+  /usr/local/sbin/aptester-gfx2d info || true
+  if [[ $sub == info ]]; then
+    report_kernel "$start"
+    finish
+  fi
+  echo
+  # Pusta konsola: obraz testu nie miesza sie z tekstem, a klawisze nie trafiaja do powloki.
+  # W pelnej grafice zmiana konsoli odbiera ekran kompozytorowi, ktory wraca po tescie.
+  vt=$(fgconsole 2>/dev/null || true)
+  chvt 8 2>/dev/null || true
+  sleep 1
+  /usr/local/sbin/aptester-gfx2d "$sub" --tty /dev/tty8 "${args[@]}" &
+  local pid=$!
+  trap 'kill -TERM "$pid" 2>/dev/null' TERM INT
+  while :; do
+    wait "$pid"
+    rc=$?
+    kill -0 "$pid" 2>/dev/null || break
+  done
+  trap - TERM INT
+  [[ -n $vt ]] && chvt "$vt" 2>/dev/null
+  case $rc in
+    0) ;;
+    1) failed=1 ;;
+    3) echo "WYNIK: PRZERWANO"; exit 143 ;;
+    *) echo "BLAD: test 2D nie mogl wystartowac (kod $rc)"; failed=1 ;;
+  esac
+  report_kernel "$start"
+  finish
+}
+
+case $ACTION in
+  2d-info) shift; action_2d info "$@" ;;
+  2d-patterns) shift; action_2d patterns "$@" ;;
+  2d-bench) shift; action_2d bench "$@" ;;
+  2d-vram) shift; action_2d vram "$@" ;;
+  render) action_render ;;
+  vram) action_vram ;;
+  stress) action_stress ;;
+  scene) shift; action_scene "$@" ;;
+  load) load_drivers; ((failed)) && exit 1; exit 0 ;;
+  *) echo "nieznana akcja: $ACTION"; exit 2 ;;
+esac

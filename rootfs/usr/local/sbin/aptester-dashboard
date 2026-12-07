@@ -1,0 +1,41 @@
+#!/bin/bash
+# Stan komputera: gorna czesc ekranu lub, z --once, powitanie w konsoli.
+# Same znaki ASCII: czcionka konsoli nie ma polskich liter.
+render() {
+  local addrs first
+  addrs=$(ip -o -4 addr show scope global | awk '{print $2, $4}')
+  [[ -n $addrs ]] || addrs=$(ip -o -4 addr show scope link | awk '$2 != "lo" {print $2, $4}')
+  first=$(awk 'NR==1 {sub(/\/.*/, "", $2); print $2}' <<< "$addrs")
+  echo "APTester $(cat /etc/aptester/version) | $(hostname) | aptester.local"
+  echo "Komputer : $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null) $(cat /sys/class/dmi/id/product_name 2>/dev/null)"
+  if [[ -n $addrs ]]; then
+    sed 's/^/Siec     : /' <<< "$addrs"
+    echo "Panel WWW: http://$first/  (root / $(cat /etc/aptester/password))"
+    echo "SSH      : ssh root@$first   Terminal WWW: http://$first:7681/"
+  else
+    echo "Siec     : brak adresu IP - sprawdz kabel sieciowy"
+  fi
+  if compgen -G '/sys/class/net/*/wireless' >/dev/null; then
+    echo "Wi-Fi    : polecenie wifi"
+  fi
+  if grep -q aptester.gui /proc/cmdline; then
+    echo "Grafika  : powrot do panelu: chvt 7"
+  fi
+  echo "Pomoc    : README projektu. Wylaczenie: poweroff"
+}
+
+if [[ ${1:-} == --once ]]; then
+  render
+  exit 0
+fi
+
+previous=""
+while :; do
+  current=$(render)
+  if [[ $current != "$previous" ]]; then
+    clear
+    printf '%s\n' "$current"
+    previous=$current
+  fi
+  sleep 5
+done

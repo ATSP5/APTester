@@ -1,0 +1,71 @@
+#!/bin/bash
+# Panel WWW na monitorze. Gdy akceleracja zawiedzie, drugi raz startuje czysto programowo.
+# Wersja glowna: Chromium. Wersja archeo: Firefox ESR (wymaga tylko SSE2, Chromium wymaga SSE3).
+for _ in {1..30}; do
+  compgen -G '/dev/dri/card*' >/dev/null && break
+  sleep 1
+done
+compgen -G '/dev/dri/card*' >/dev/null || { echo "Brak urzadzenia graficznego DRM." >&2; exit 1; }
+
+url=http://127.0.0.1/
+mem_mib=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+if command -v chromium >/dev/null; then
+  browser=(chromium --kiosk --ozone-platform=wayland --no-first-run --noerrdialogs
+           --disable-session-crashed-bubble --disable-features=Translate --password-store=basic
+           --user-data-dir=/tmp/aptester-chromium)
+  software=(--disable-gpu)
+else
+  # Stary komputer: bez SSE2 albo z mala pamiecia przegladarka nie ruszy. Konsola na tty1 dziala dalej.
+  if ! grep -qw sse2 /proc/cpuinfo; then
+    echo "Procesor bez SSE2: przegladarka nie zadziala. Panel jest dostepny przez siec, na monitorze zostaje konsola." >&2
+    exit 0
+  fi
+  if ((mem_mib < 400)); then
+    echo "Za malo pamieci na przegladarke (${mem_mib} MiB, potrzeba ok. 400 MiB). Na monitorze zostaje konsola." >&2
+    exit 0
+  fi
+  profile=/tmp/aptester-firefox
+  mkdir -p "$profile"
+  cat > "$profile/user.js" <<'EOF'
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("app.update.enabled", false);
+user_pref("app.normandy.enabled", false);
+user_pref("extensions.update.enabled", false);
+user_pref("browser.safebrowsing.malware.enabled", false);
+user_pref("browser.safebrowsing.phishing.enabled", false);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("browser.translations.enable", false);
+EOF
+  export MOZ_ENABLE_WAYLAND=1
+  browser=(firefox-esr --kiosk --profile "$profile" --no-remote)
+  software=()
+fi
+
+started=$SECONDS
+cage -s -d -- "${browser[@]}" "$url"
+code=$?
+((SECONDS - started < 30)) || exit "$code"
+
+echo "Grafika zakonczyla sie po $((SECONDS - started)) s, proba bez akceleracji." >&2
+# Bez exec: proces glowny uslugi ma potomka (sd-pam). cage 0.1.4 po bledzie backendu czeka na
+# dowolne dziecko (waitpid) i przez exec wisialby bez konca zamiast zakonczyc sie bledem.
+started=$SECONDS
+LIBGL_ALWAYS_SOFTWARE=1 WLR_RENDERER=pixman cage -s -d -- "${browser[@]}" "${software[@]}" "$url"
+code=$?
+((SECONDS - started < 30)) || exit "$code"
+
+# Wersja archeo: wlroots 0.15 wymaga od sterownika DRM "PRIME import" (brak np. w bochs-drm, ast, vboxvideo).
+# Xorg ze sterownikiem modesetting dziala bez tego.
+command -v xinit >/dev/null || exit "$code"
+echo "Wayland (cage) nie wystartowal (np. sterownik karty bez PRIME import - przyczyna wyzej w dzienniku). Proba przez X11." >&2
+unset MOZ_ENABLE_WAYLAND WAYLAND_DISPLAY
+export XDG_SESSION_TYPE=x11 XAUTHORITY=${XDG_RUNTIME_DIR:-/tmp}/Xauthority
+: > "$XAUTHORITY" && chmod 600 "$XAUTHORITY"
+xauth -q -f "$XAUTHORITY" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+xinit /usr/local/sbin/aptester-x11-session "${browser[@]}" "$url" -- \
+  /usr/bin/Xorg :0 vt7 -keeptty -nolisten tcp -auth "$XAUTHORITY" -s 0 -dpms

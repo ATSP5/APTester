@@ -1,0 +1,14 @@
+[Unit]
+Description=APTester: terminal w przegladarce (port 7681)
+After=network.target
+
+[Service]
+ExecStart=/bin/sh -c 'exec /usr/local/bin/ttyd -W -p 7681 -c "root:$(cat /etc/aptester/password)" -t titleFixed=APTester /bin/bash -l'
+Environment=HOME=/root
+WorkingDirectory=/root
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-800
+
+[Install]
+WantedBy=multi-user.target

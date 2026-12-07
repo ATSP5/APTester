@@ -1,0 +1,127 @@
+#!/bin/bash
+# Test karty sieciowej: lacze, autotest sterownika, utrata pakietow i liczniki bledow pod obciazeniem.
+#   aptester-net-test INTERFEJS [KOMPUTER_Z_IPERF3]
+source /usr/local/lib/aptester/common.sh
+iface=$1
+peer=${2:-}
+failed=0
+warned=0
+
+counters() {  # liczniki bledow karty, jeden "nazwa wartosc" w wierszu
+  ethtool -S "$iface" 2>/dev/null | awk -F: 'tolower($1) ~ /err|crc|drop|miss|fifo|collis|over|timeout/ { gsub(/ /, "", $1); gsub(/ /, "", $2); print $1, $2 }'
+  local name
+  for name in rx_errors tx_errors rx_dropped tx_dropped rx_crc_errors rx_frame_errors tx_carrier_errors collisions; do
+    echo "sys:$name $(cat "/sys/class/net/$iface/statistics/$name" 2>/dev/null || echo 0)"
+  done
+}
+
+echo "== Lacze: $iface"
+if [[ ! -d /sys/class/net/$iface ]]; then
+  echo "BLAD: nie ma takiego interfejsu"
+  echo "WYNIK: BLAD"
+  exit 1
+fi
+driver=$(basename "$(readlink "/sys/class/net/$iface/device/driver" 2>/dev/null)")
+echo "Sterownik: ${driver:-nieznany}, adres MAC: $(cat "/sys/class/net/$iface/address")"
+ethtool "$iface" 2>/dev/null | grep -E 'Speed|Duplex|Link detected|Auto-negotiation|Port:'
+
+state=$(cat "/sys/class/net/$iface/operstate")
+if [[ $state != up ]]; then
+  echo "BLAD: lacze nieaktywne ($state): sprawdz kabel, gniazdo i przelacznik"
+  echo "WYNIK: BLAD"
+  exit 1
+fi
+
+speed=$(cat "/sys/class/net/$iface/speed" 2>/dev/null || echo 0)
+best=$(ethtool "$iface" 2>/dev/null | awk '/Supported link modes:/,/Supported pause/' | grep -oE '[0-9]+base' | tr -d 'base' | sort -n | tail -n 1)
+if [[ -n $best && $speed -gt 0 && $best -gt $speed ]]; then
+  echo "UWAGA: lacze ${speed} Mb/s, a karta obsluguje ${best} Mb/s. Sprawdz kabel (uszkodzona para czesto daje 100 Mb/s) i przelacznik."
+  warned=1
+fi
+if ethtool "$iface" 2>/dev/null | grep -q 'Duplex: Half'; then
+  echo "UWAGA: polaczenie polowiczne (half duplex): sprawdz kabel i ustawienia przelacznika"
+  warned=1
+fi
+
+echo
+echo "== Autotest sterownika (bez przerywania polaczenia)"
+output=$(timeout 60 ethtool -t "$iface" online 2>&1)
+if grep -qiE 'not supported|cannot test' <<< "$output"; then
+  echo "Sterownik nie udostepnia autotestu."
+else
+  echo "$output"
+  grep -q 'result is FAIL' <<< "$output" && { echo "BLAD: autotest karty nie przeszedl"; failed=1; }
+fi
+
+before=$(counters)
+
+echo
+echo "== Utrata pakietow"
+gateway=$(ip -4 route show default dev "$iface" 2>/dev/null | awk '{ print $3; exit }')
+target=${peer:-$gateway}
+if [[ -n $target ]]; then
+  echo "Cel: $target ($([[ $target == "$gateway" ]] && echo brama || echo podany komputer))"
+  output=$(ping -I "$iface" -c 300 -i 0.02 -W 2 "$target" 2>&1 | tail -n 2)
+  echo "$output"
+  loss=$(grep -oE '[0-9.]+% packet loss' <<< "$output" | cut -d% -f1)
+  if [[ -z $loss ]]; then
+    echo "UWAGA: ping nie zadzialal"
+    warned=1
+  elif awk -v l="$loss" 'BEGIN { exit !(l >= 5) }'; then
+    echo "BLAD: utrata pakietow $loss%"
+    failed=1
+  elif awk -v l="$loss" 'BEGIN { exit !(l > 0) }'; then
+    echo "UWAGA: utrata pakietow $loss%"
+    warned=1
+  fi
+else
+  echo "Brak bramy i nie podano komputera: pominieto."
+  warned=1
+fi
+
+echo
+echo "== Obciazenie"
+if [[ -n $peer ]]; then
+  for direction in "wysylanie:" "odbieranie:-R"; do
+    label=${direction%%:*}
+    flag=${direction#*:}
+    output=$(iperf3 -c "$peer" -t 20 -f m $flag 2>&1)
+    if [[ $? -ne 0 ]]; then
+      echo "BLAD: iperf3 ($label): $(tail -n 1 <<< "$output")"
+      echo "Na komputerze $peer uruchom: iperf3 -s"
+      failed=1
+      continue
+    fi
+    echo "$label: $(grep -E 'receiver$' <<< "$output" | awk '{ print $(NF-2), $(NF-1) }')" \
+         ", retransmisje: $(grep -E 'sender$' <<< "$output" | awk '{ print $(NF-1) }')"
+  done
+else
+  echo "Nie podano komputera z iperf3: bez obciazenia. Liczniki obejmuja tylko ruch z pomiaru utraty."
+  echo "Aby obciazyc lacze, podaj komputer z uruchomionym iperf3 -s albo uzyj pomiaru z przegladarki w panelu."
+fi
+
+echo
+echo "== Liczniki bledow karty"
+after=$(counters)
+changed=$(diff <(echo "$before") <(echo "$after") | grep '^>' | cut -c3- || true)
+if [[ -n $changed ]]; then
+  while read -r name value; do
+    old=$(awk -v n="$name" '$1 == n { print $2 }' <<< "$before")
+    echo "  $name: +$((value - ${old:-0}))"
+  done <<< "$changed"
+  if grep -qiE 'crc|frame|align|carrier|symbol|rx_errors|tx_errors' <<< "$changed"; then
+    echo "BLAD: bledy transmisji podczas testu: sprawdz kabel i gniazdo, potem karte"
+    failed=1
+  else
+    echo "UWAGA: odrzucone pakiety podczas testu: zwykle przeciazenie, nie usterka"
+    warned=1
+  fi
+else
+  echo "  bez zmian"
+fi
+
+if ((failed)); then
+  echo "WYNIK: BLAD"
+  exit 1
+fi
+((warned)) && echo "WYNIK: OK, z uwagami" || echo "WYNIK: OK"
