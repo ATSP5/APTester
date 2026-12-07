@@ -145,8 +145,62 @@ Testy w panelu:
 | Dysk: prędkość odczytu | mierzy odczyt sekwencyjny | 30 s |
 | Dysk: obciążenie odczytem | losowy odczyt z dużą kolejką; opóźnienia i błędy I/O | 2 min |
 | Dysk: skan powierzchni | czyta cały dysk i podaje numery uszkodzonych LBA | zależnie od dysku, nawet godziny |
+| System: kontrola dysku, rozruchu i plików | tablica partycji, sektory rozruchowe, systemy plików, rozruch BIOS/UEFI i pliki systemowe Windows 10/11, Debiana i Ubuntu; bez zapisu | od 1 do kilkunastu minut |
+| System: naprawa z nośnika instalacyjnego | plan albo naprawa automatyczna: kopiuje brakujące i uszkodzone pliki z nośnika, odtwarza sektory rozruchowe i pliki rozruchowe | kilka minut |
+| System: wyszukaj nośniki instalacyjne | szuka pendrive'ów, płyt i plików ISO z Windows, Debianem i Ubuntu | kilkanaście sekund |
 | LAN: łącze, błędy, utrata pakietów | prędkość łącza, autotest karty, utrata pakietów, liczniki błędów, obciążenie przez `iperf3` | ok. 1 min |
 | Benchmarki: CPU, RAM, GPU 3D i VRAM, grafika 2D, dysk, LAN | wyniki liczbowe do porównań | od 1 do kilku minut |
+
+### Kontrola i naprawa systemu na dysku
+
+Grupa **System** w panelu sprawdza zainstalowany system bez jego uruchamiania. Obsługuje Windows 10, Windows 11, Debiana i Ubuntu. Wybierz dysk z systemem i uruchom **System: kontrola**. Kontrola niczego nie zapisuje.
+
+Co sprawdza:
+
+- **Tablica partycji.** MBR i rozszerzone (EBR), GPT z sumami CRC32 nagłówka i wpisów oraz kopią zapasową na końcu dysku, kod rozruchowy w MBR.
+- **Sektory rozruchowe.** NTFS (BPB, kopia na końcu woluminu, pole „hidden sectors”, rodzaj kodu rozruchowego) i FAT32 (kopia w sektorze 6, FSInfo). System plików ze zniszczonym sektorem 0 rozpoznaje po kopii.
+- **Systemy plików.** `ntfsfix -n`, `fsck.fat -n`, `e2fsck -n`, `xfs_repair -n`, `btrfs check`, wszystko bez zapisu.
+- **Windows.** Pliki rejestru (budowa, sumy kontrolne), krytyczne pliki systemowe i sterowniki startowe z rejestru. Każdy plik porównuje z katalogami podpisów (`CatRoot`) samego systemu, więc wykrywa zmianę choćby jednego bajtu. Poziom **Pełna** sprawdza wszystkie pliki z `System32`.
+- **Rozruch Windows.** Pliki na partycji EFI (`bootmgfw.efi`, `bootx64.efi`), BCD i to, czy wskazuje właściwą partycję, `bootmgr` i kod MBR przy BIOS, wpisy NVRAM UEFI.
+- **Debian i Ubuntu.** Sumy MD5 plików pakietów podstawowych i rozruchowych z bazy `dpkg` (poziom **Pełna**: wszystkich pakietów), dowiązania bibliotek, jądro, initrd, `modules.dep`, `grub.cfg` (UUID i jądra), GRUB w MBR i na partycji EFI, `/etc/fstab`. Pomija dokumentację i tłumaczenia wyłączone regułami `path-exclude` dpkg.
+
+Wynik wymienia każdy uszkodzony lub brakujący plik z nazwą i powodem.
+
+**Naprawa.** Podłącz nośnik instalacyjny tego samego systemu: pendrive, płytę albo dysk z plikiem ISO (w katalogu głównym lub do dwóch poziomów niżej). Uruchom **System: wyszukaj nośniki**, a potem **System: naprawa**. Tryby:
+
+- **Automatyczny.** Wyszukuje na nośniku brakujące i uszkodzone pliki i kopiuje je na dysk, a potem ponownie sprawdza system.
+- **Tylko plan.** Pokazuje, co zostałoby zrobione, bez zapisu.
+
+Co naprawia:
+
+- Odtwarza GPT z kopii zapasowej i sektory rozruchowe NTFS/FAT32 z ich kopii.
+- Poprawia pole „hidden sectors” i zapisuje standardowy kod MBR.
+- Uruchamia naprawę systemu plików.
+- Kopiuje pliki Windows z `install.wim`/`install.esd` nośnika albo z `WinSxS` naprawianego systemu.
+  - Plik trafia na dysk tylko wtedy, gdy jego skrót jest w katalogach podpisów naprawianego systemu, czyli jest to dokładnie ta wersja, której system oczekuje.
+  - Inną wersję skopiuje dopiero po zaznaczeniu takiej zgody w ustawieniach.
+- Przywraca rejestr z `RegBack` i pliki rozruchowe z `Windows\Boot` (tak jak `bcdboot`, bez BCD).
+- Pliki pakietów Debiana i Ubuntu przywraca z plików `.deb` na nośniku lub w `/var/cache/apt/archives` (ta sama wersja, zgodna suma MD5) albo z obrazu squashfs nośnika live.
+- W razie potrzeby uruchamia `update-initramfs`, `update-grub` i `grub-install`.
+
+Każdy zastąpiony plik trafia najpierw do kopii: `APTester-backup` na partycji Windows, `/var/backups/aptester` w Linuksie.
+
+Gdy czegoś nie da się naprawić, wynik pokazuje komunikat **BRAK NAPRAWY** i podsumowanie **Co dalej** z konkretnym poleceniem. Przykłady:
+
+- Na nośniku nie ma pliku w tej wersji.
+- BCD jest uszkodzony. Z Linuksa nie da się go odtworzyć, więc komunikat podaje polecenie `bcdboot`.
+- Brakuje wzorca kodu rozruchowego NTFS. Komunikat podaje polecenie `bootsect /nt60`.
+
+Windows wyłączony z szybkim uruchamianiem (hibernacją) można sprawdzić, ale naprawa wymaga zgody na usunięcie stanu hibernacji. Bez tej zgody wynik prosi o pełne wyłączenie Windows (`shutdown /s /t 0`).
+
+Z konsoli:
+
+```bash
+aptester-system-check scan /dev/sda --level=full
+aptester-system-check repair /dev/sda --mode=plan
+aptester-system-check repair /dev/sda --mode=auto --media=auto --scope=all
+aptester-system-check media
+```
 
 Stan podzespołów pokazuje też zużycie dysku, liczbę godzin pracy, ilość zapisanych danych, liczbę kości w gniazdach i liczniki ECC każdej kości.
 
@@ -326,13 +380,14 @@ Pozostałe testy, panel, dostęp przez sieć, port COM i Wi-Fi działają tak sa
 | Błędy sprzętowe | `rasdaemon`, `edac-utils`, `dmesg` |
 | Czujniki | `lm-sensors` |
 | Dyski | `smartctl`, `nvme`, `hdparm`, `sdparm`, `fio`, `badblocks` |
+| System na dysku | `aptester-system-check`, `ntfs-3g`, `ntfsfix`, `wimlib-imagex`, `fsck.fat`, `e2fsck`, `xfs_repair`, `btrfs`, `sgdisk`, `efibootmgr`, `unsquashfs` |
 | GPU 2D | `aptester-gfx2d` |
 | GPU 3D | `aptester-gpu3d`, `memtest_vulkan` (bez wersji archeo), `glmark2-es2-drm`, `glxinfo`, `vulkaninfo` |
 | Dźwięk | `aptester-audio`, `aptester-audio-test`, `speaker-test`, `aplay`, `arecord`, `amixer` |
 | Sieć | `ethtool`, `iperf3`, `ncat`, `tcpdump`, `mtr`, `curl` |
 | Benchmarki | `aptester-bench`, `sysbench`, `7z`, `mbw`, `fio`, `iperf3`, `glmark2-es2-drm` |
 
-Testy z panelu niczego nie zapisują na dyskach, a system nie montuje ich automatycznie. W terminalu masz pełne uprawnienia roota, więc polecenia takie jak `badblocks -w` czy `dd` mogą zniszczyć dane.
+Testy z panelu niczego nie zapisują na dyskach, a system nie montuje ich automatycznie. Jedyny wyjątek to **System: naprawa** w trybie automatycznym. Przed zapisem panel prosi o potwierdzenie, a zastępowane pliki trafiają do kopii. W terminalu masz pełne uprawnienia roota, więc polecenia takie jak `badblocks -w` czy `dd` mogą zniszczyć dane.
 
 ## Bezpieczeństwo
 
@@ -380,6 +435,17 @@ Testy sprawdzają też wykrywanie usterek na symulowanych błędach: złych wyni
 
 Testy działają w QEMU w kontenerze i nie wymagają pendrive'a. Logi trafiają do `dist\test-logs`.
 
+Kontrolę i naprawę systemu sprawdza osobny test na obrazach dysków w kontenerze, bez budowania ISO:
+
+```powershell
+.\test-syscheck.ps1
+.\test-syscheck.ps1 -Debian12    # Debian 12 i Python 3.11, jak w wersji archeo
+```
+
+Testy QEMU (`.\test.ps1`) sprawdzają też kontrolę i naprawę na zbudowanym ISO. Na dysku maszyny wirtualnej tworzą partycje EFI i NTFS, niszczą główny GPT i sektor rozruchowy NTFS, a potem naprawiają je z panelu.
+
+Test buduje dyski z Windows (UEFI/GPT i BIOS/MBR) i Debianem, psuje je i naprawia z obrazów ISO zapisanych na innym dysku. Psuje m.in. GPT, sektory rozruchowe, rejestr, `ntdll.dll`, sterowniki startowe, `bootmgfw.efi`, `ls` i `cat`, a także symuluje hibernację. Prawdziwe pliki Windows i katalogi podpisów kopiuje (tylko do odczytu) z komputera, na którym uruchamiasz test. Zostają one w `dist\syscheck-fixture` i nie trafiają do repozytorium. Logi trafiają do `dist\test-logs\syscheck`.
+
 ## Struktura projektu
 
 | Ścieżka | Zawartość |
@@ -390,3 +456,5 @@ Testy działają w QEMU w kontenerze i nie wymagają pendrive'a. Logi trafiają 
 | `src/` | narzędzia w C kompilowane podczas budowania: test instrukcji, test RAM, sceny 3D (`aptester-gpu3d`), grafika 2D (`aptester-gfx2d`) i dźwięk (`aptester-audio`) |
 | `build/Dockerfile.i386`, `boot/grub-archeo.cfg` | budowanie i menu startowe wersji archeo |
 | `test.ps1`, `test/` | testy w QEMU |
+| `rootfs/usr/local/lib/aptester/syscheck/` | kontrola i naprawa systemu (`aptester-system-check`): tablica partycji i sektory rozruchowe, sumy Authenticode i katalogi podpisów Windows, czytnik rejestru i BCD, pakiety `dpkg`, nośniki instalacyjne |
+| `test-syscheck.ps1`, `test/syscheck/` | test kontroli i naprawy systemu na obrazach dysków |

@@ -117,3 +117,33 @@ Do zrobienia:
 - [x] `test/run-tests.sh` (Wi-Fi): skanowanie do 3 prob co 5 s (hostapd pod wolna emulacja moze jeszcze nie nadawac); przy bledzie wypisuje odpowiedz panelu, log hostapd i `iw dev`. Poprawka testu, ISO bez zmian.
 - [ ] DO DECYZJI - segfaulty przy karcie cirrus + pelna grafika (tylko archeo): losowe procesy (bash, smartctl/libc, aptester-gpu3d), losowe adresy; 3 przebiegi: 664 (X11) / 0 (przerwany przez OOM) / 3 (Wayland). Archeo na kartach std i virtio oraz tryb `gpu` na cirrus (bez kompozytora): 0. Wersja glowna `gui -Vga cirrus`: 0 segfaultow, 107/107 -> nie sama emulacja cirrus w QEMU, tylko cos w archeo (jadro 6.1, i386, wlroots 0.15/Xorg z Debiana 12) - dokladnie nie potwierdzone. Sterownik `cirrus` jadra obsluguje tylko karte emulowana przez QEMU, wiec dotyczy to wylacznie maszyn wirtualnych, nie prawdziwych kart Cirrus Logic. Mozliwosci: (a) zostawic jako znane ograniczenie (README), (b) w `aptester-gui` w archeo nie startowac pelnej grafiki na sterowniku cirrus (konsola + panel przez siec) - wymaga przebudowy ISO archeo i dostosowania testu `gui -Vga cirrus`. Logi: `dist\test-logs\test-archeo-gui-vga-cirrus-serial.log`, `dist\test-logs\iso-2026-11-19-1400\`, `dist\test-logs\iso-2026-11-19-1640\`, `dist\test-logs\out-glowna-gui-vga-cirrus.txt`.
 - [x] README: zapasowa grafika X11 w archeo, ograniczenie PRIME, opcje `-Vga`/`-Cpu`/`-Diag` (2026-11-25).
+
+## Kontrola i naprawa systemu (2026-12-07) - wersja 1.5.0
+
+Zrobione: `rootfs/usr/local/sbin/aptester-system-check`, `rootfs/usr/local/lib/aptester/syscheck/`, grupa "System" w panelu (kontrola, naprawa, nosniki), pakiety w `build/packages.list`, README.
+Test na obrazach dyskow w kontenerze (`.\test-syscheck.ps1`, `.\test-syscheck.ps1 -Debian12`): 69/69 na Debianie 13 i 12. Logi w `dist\test-logs\syscheck`, `dist\test-logs\syscheck-bookworm`.
+
+ISO 1.5.0 (zbudowane 2026-12-07):
+
+| Plik | Rozmiar | SHA-256 |
+|---|---|---|
+| `aptester-1.5.0-amd64.iso` | 793 MB | `d07326809a50600141dd0033a12eff1f86b49d2d456823abfd99612d93bd30cf` |
+| `aptester-1.5.0-archeo-i386.iso` | 580 MB (miesci sie na CD) | `bbf537f9e20afbc6c989d0521acb9410ebab219e9c81190346f63e97ebc5b45c` |
+
+Testy QEMU (`.\test.ps1`), wszystko zaliczone: glowna `bios`, `uefi`, `gpu`, `gui`, `secureboot`, `direct`; archeo `bios`, `uefi`, `gpu`, `gui`. Logi `dist\test-logs\out-1.5.0-*.txt`.
+
+Poprawki znalezione w QEMU (testy w kontenerze ich nie pokazaly):
+- Jadro nie uzywa zapasowego GPT: przy zniszczonym glownym naglowku partycje nie maja urzadzen /dev. Sektory rozruchowe sprawdzane sa wtedy przez odczyt z dysku, a naprawa idzie w dwoch przebiegach (tablica partycji, ponowna kontrola, reszta).
+- Dysk i partycje maja osobne bufory jadra: `Disk.flush()` (BLKFLSBUF) przy otwarciu, po kazdym zapisie i po ponownym odczycie tablicy.
+- Test QEMU: sektor NTFS niszczony przed GPT (po zapisie GPT udev usuwa partycje i `dd` tworzyl zwykly plik w /dev).
+
+Do zrobienia:
+- [ ] Sprawdzic na prawdziwych dyskach z Windows 10 i 11 (UEFI i BIOS), Ubuntu i Debianem, z prawdziwymi nosnikami (ISO Microsoft z UDF, install.esd z Media Creation Tool, ISO Ubuntu live z squashfs) i z BitLockerem (system tylko wykrywa i zglasza, nie odszyfrowuje).
+- [ ] Format blobu urzadzenia w BCD (elementy 11000001/21000001: GUID partycji przy GPT, podpis dysku + przesuniecie przy MBR) jest przyjety z dokumentacji nieoficjalnej i sprawdzony tylko na BCD z `Windows\Boot\DVD` oraz na wygenerowanych w tescie. Potwierdzic na BCD z zainstalowanych systemow.
+- [ ] Windows 10: test uzywa plikow z Windows 11 22H2 tego komputera; sciezki plikow i katalogow podpisow Windows 10 nie sa sprawdzone na prawdziwym systemie.
+- [ ] Wpis NVRAM (efibootmgr) i grub-install w chroot sa sprawdzone tylko w planie, nie na prawdziwym firmware.
+
+Znane ograniczenia:
+- BCD nie da sie odtworzyc z Linuksa: przy uszkodzonym BCD wynik podaje `bcdboot C:\Windows` z nosnika Windows.
+- Kod rozruchowy woluminu NTFS (BIOS) kopiowany jest tylko z innego woluminu NTFS z kodem BOOTMGR; bez wzorca wynik podaje `bootsect /nt60`.
+- Pliki Windows w innej wersji niz zapisana w katalogach podpisow systemu kopiowane sa tylko za zgoda (ustawienie "pliki spoza katalogow podpisow").

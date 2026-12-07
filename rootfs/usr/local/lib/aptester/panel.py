@@ -2,7 +2,8 @@
 """Panel WWW APTester: stan sprzetu, raporty i testy (tylko standardowa biblioteka Pythona).
 
 Strona "/" jest publiczna i nie zawiera danych, dzieki czemu skanery widza tytul "APTester".
-Wszystkie dane i testy pod /api/ wymagaja logowania. Testy nie zapisuja niczego na dyskach.
+Wszystkie dane i testy pod /api/ wymagaja logowania. Testy nie zapisuja niczego na dyskach; wyjatkiem jest naprawa
+systemu (sys_repair), ktora panel uruchamia dopiero po potwierdzeniu.
 """
 import base64
 import hmac
@@ -677,6 +678,71 @@ def audio_loop_options():
     ]
 
 
+SYSCHECK = f"{SBIN}/aptester-system-check"
+SYS_LEVEL_OPTION = {"id": "level", "label": "Zakres kontroli plików", "default": "quick", "choices": [
+    ["quick", "szybki: rozruch, pliki krytyczne, sterowniki startowe, pakiety podstawowe"],
+    ["full", "pełny: wszystkie pliki systemowe Windows / wszystkie pakiety (długo)"]]}
+_media_cache = (0.0, [])
+_media_lock = threading.Lock()
+
+
+def _refresh_media():
+    global _media_cache
+    try:
+        found = run_json([SYSCHECK, "media", "--json"], timeout=300)
+        if isinstance(found, list):
+            _media_cache = (time.time(), found)
+    finally:
+        _media_lock.release()
+
+
+def install_media(max_age=120):
+    """Nosniki instalacyjne Windows, Debiana i Ubuntu (lista do ustawien naprawy). Wyszukiwanie montuje partycje
+    i trwa nawet minute, wiec idzie w tle: panel od razu dostaje ostatnia liste. Nie w trakcie kontroli i naprawy
+    systemu, bo montowalyby te same partycje."""
+    global _media_cache
+    # Wynik ostatniego wyszukiwania (takze z testu "wykryj nosniki") zapisuje samo narzedzie.
+    try:
+        cache = Path("/run/aptester/syscheck/media.json")
+        if cache.stat().st_mtime > _media_cache[0]:
+            _media_cache = (cache.stat().st_mtime, json.loads(cache.read_text())["media"])
+    except (OSError, ValueError, KeyError):
+        pass
+    busy = any(j["status"] == "running" and TESTS[j["test"]]["group"] == "system" for j in list(_jobs.values()))
+    if time.time() - _media_cache[0] >= max_age and not busy and _media_lock.acquire(blocking=False):
+        threading.Thread(target=_refresh_media, daemon=True).start()
+    return _media_cache[1]
+
+
+def sys_repair_options():
+    media = [["auto", "automatycznie: wszystkie wykryte nośniki"], ["none", "bez nośnika: tylko kopie na dysku (WinSxS, pamięć apt)"]]
+    media += [[m["id"], f"{m['id']}: {m['description']}"[:160]] for m in install_media()]
+    return [
+        {"id": "mode", "label": "Tryb", "default": "auto", "choices": [
+            ["auto", "automatyczny: napraw wszystko, co się da"], ["plan", "tylko plan: pokaż, co zostanie zrobione (bez zapisu)"]]},
+        {"id": "media", "label": "Nośnik instalacyjny", "default": "auto", "choices": media},
+        {"id": "scope", "label": "Co naprawiać", "default": "all", "choices": [
+            ["all", "wszystko"], ["boot", "tylko rozruch: tablica partycji, sektory, bootmgr/GRUB, BCD, ESP"],
+            ["files", "tylko pliki systemowe"], ["fs", "tylko systemy plików (chkdsk/fsck)"]]},
+        SYS_LEVEL_OPTION,
+        {"id": "unverified", "label": "Pliki z nośnika w innej wersji niż system", "default": "no", "choices": [
+            ["no", "nie kopiuj (tylko pliki zweryfikowane)"], ["yes", "kopiuj także niezweryfikowane (ryzyko niezgodności)"]]},
+        {"id": "hiberfile", "label": "Windows w hibernacji / szybkim uruchamianiu", "default": "keep", "choices": [
+            ["keep", "nie zapisuj na partycję Windows"], ["remove", "usuń stan hibernacji i napraw (niezapisane dane sesji przepadną)"]]},
+    ]
+
+
+SYS_SCAN_NOTE = ("Tylko odczyt. Tablica partycji (MBR/GPT z sumami CRC i kopią), kod rozruchowy MBR, sektory rozruchowe NTFS/FAT "
+                 "z kopiami, systemy plików (ntfsfix, fsck), dla Windows 10/11: rejestr, BCD, ESP, bootmgr, pliki systemowe "
+                 "i sterowniki startowe sprawdzane skrótami z katalogów podpisów Windows; dla Debiana i Ubuntu: sumy MD5 plików "
+                 "pakietów, jądra, initramfs, GRUB (BIOS i UEFI), fstab. Wynik z listą uszkodzonych plików w pliku JSON.")
+SYS_REPAIR_NOTE = ("ZAPISUJE NA DYSKU. Podłącz nośnik instalacyjny tego systemu (pendrive, płyta albo plik ISO na innym dysku). "
+                   "Pliki trafiają na dysk tylko, gdy zgadzają się z sumami zapisanymi w naprawianym systemie (katalogi podpisów "
+                   "Windows, baza dpkg). Zastąpione pliki trafiają do APTester-backup (Windows) albo /var/backups/aptester-* "
+                   "(Linux). Po naprawie kontrola jest powtarzana; czego nie da się naprawić, opisuje komunikat z dalszymi krokami.")
+SYS_REPAIR_CONFIRM = ("Naprawa ZAPISZE zmiany na wybranym dysku (tablica partycji, sektory rozruchowe, pliki systemowe). "
+                      "Przed naprawą warto mieć kopię ważnych danych. Kontynuować?")
+
 GPU3D_NOTE = ("Obraz pojawia się na monitorze badanego komputera. Scena zaczyna od sześcianu, potem czajnik i czaszka, a dalej "
               "podwaja liczbę obiektów, aż średni FPS etapu spadnie do 1. Wyniki z wszystkimi ustawieniami i pomiarami (FPS, "
               "obciążenie GPU, VRAM, temperatury, wierzchołki) trafiają do pliku JSON i CSV oraz do pełnego raportu. Śledzenie "
@@ -737,6 +803,14 @@ TESTS = {
     "disk_load": {"group": "disk", "target": "disk", "label": "Dysk: obciążenie odczytem", "time": "2 min", "cmd": lambda t, p: [f"{SBIN}/aptester-disk-test", t, "load"]},
     "disk_surface": {"group": "disk", "target": "disk", "label": "Dysk: skan powierzchni", "time": "nawet godziny", "cmd": lambda t, p: [f"{SBIN}/aptester-disk-test", t, "surface"]},
     "net": {"group": "net", "target": "nic", "peer": True, "label": "LAN: łącze, błędy, utrata pakietów", "time": "1 min", "cmd": lambda t, p: [f"{SBIN}/aptester-net-test", t] + ([p] if p else [])},
+    "sys_scan": {"group": "system", "target": "disk", "label": "System: sprawdź rozruch, partycje i pliki systemowe",
+                 "time": "od 1 min (szybki) do godziny (pełny)", "options": [SYS_LEVEL_OPTION], "note": SYS_SCAN_NOTE,
+                 "cmd": lambda t, p: [SYSCHECK, "scan", t]},
+    "sys_repair": {"group": "system", "target": "disk", "label": "System: napraw z nośnika instalacyjnego",
+                   "time": "od kilku minut", "options": sys_repair_options, "note": SYS_REPAIR_NOTE,
+                   "confirm": SYS_REPAIR_CONFIRM, "cmd": lambda t, p: [SYSCHECK, "repair", t]},
+    "sys_media": {"group": "system", "label": "System: wykryj nośniki instalacyjne", "time": "do 1 min",
+                  "cmd": lambda t, p: [SYSCHECK, "media", "--fresh"]},
     "bench_cpu": {"group": "bench", "label": "Benchmark: CPU", "time": "ok. 2 min", "cmd": lambda t, p: [f"{SBIN}/aptester-bench", "cpu"]},
     "bench_ram": {"group": "bench", "label": "Benchmark: RAM", "time": "ok. 1 min", "cmd": lambda t, p: [f"{SBIN}/aptester-bench", "ram"]},
     "bench_gpu": {"group": "bench", "label": "Benchmark: GPU 3D i VRAM", "time": "kilka minut", "cmd": lambda t, p: [f"{SBIN}/aptester-bench", "gpu"]},
@@ -797,6 +871,10 @@ def start_job(test, device, peer=None, options=None):
         for job in _jobs.values():
             if job["test"] == test and job["device"] == device and job["status"] == "running":
                 raise ValueError("ten test już trwa")
+            # Kontrola i naprawa tego samego dysku naraz montowalyby te same partycje.
+            if (spec["group"] == "system" and job["status"] == "running" and TESTS[job["test"]]["group"] == "system"
+                    and job["device"] == device):
+                raise ValueError("na tym dysku trwa już kontrola albo naprawa systemu")
         job_id = uuid.uuid4().hex[:12]
         log_path = JOB_DIR / f"{job_id}.log"
         cmd = spec["cmd"](target, peer) + extra
@@ -996,7 +1074,8 @@ class Handler(BaseHTTPRequestHandler):
             self.respond_json({
                 "tests": [{"id": k, "label": v["label"], "group": v["group"], "time": v["time"],
                            "target": v.get("target"), "peer": bool(v.get("peer")), "note": v.get("note", ""),
-                           "options": test_options(v)} for k, v in TESTS.items() if test_available(v)],
+                           "confirm": v.get("confirm", ""), "options": test_options(v)}
+                          for k, v in TESTS.items() if test_available(v)],
                 "disks": list_disks(),
                 "nics": list_nics(),
             })

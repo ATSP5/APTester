@@ -42,7 +42,7 @@ __pycache__/
 *.so
 
 # Distribution / packaging
-build/
+# build/ to zrodla budowania ISO (Dockerfile, build-iso.sh, customize.sh, packages.list): musza byc w repozytorium.
 dist/
 *.egg-info/
 *.egg

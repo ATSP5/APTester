@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Kontrola i naprawa rozruchu oraz plikow systemowych Windows 10/11, Ubuntu i Debiana. Opis: --help."""
+import sys
+
+sys.path.insert(0, "/usr/local/lib/aptester")
+sys.dont_write_bytecode = True
+from syscheck.cli import main  # noqa: E402
+
+main()

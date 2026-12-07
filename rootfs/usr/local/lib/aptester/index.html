@@ -108,7 +108,7 @@ code { font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
     <div class="card">
       <h2>Uruchom test</h2>
       <div id="test-groups"></div>
-      <p class="note">Testy dysków tylko czytają dane, nic na nich nie zapisują. Testy GPU ładują sterownik karty: uszkodzona karta może przy tym zawiesić komputer, a ostatnie komunikaty jądra wyjdą przez netconsole (UDP 6666). Grafika 2D działa na każdej karcie z obrazem, także bez 3D i w trybie VESA; grafika 3D wymaga sterownika z OpenGL.</p>
+      <p class="note">Testy dysków tylko czytają dane, nic na nich nie zapisują. Wyjątkiem jest <b>System: napraw z nośnika instalacyjnego</b>, który zapisuje na wybranym dysku dopiero po potwierdzeniu. Testy GPU ładują sterownik karty: uszkodzona karta może przy tym zawiesić komputer, a ostatnie komunikaty jądra wyjdą przez netconsole (UDP 6666). Grafika 2D działa na każdej karcie z obrazem, także bez 3D i w trybie VESA; grafika 3D wymaga sterownika z OpenGL.</p>
     </div>
     <div class="card">
       <h2>Prędkość LAN z tej przeglądarki</h2>
@@ -222,13 +222,14 @@ async function loadHealth() {
     el("div", { className: "detail", textContent: i.detail }))));
 }
 
-async function startTest(test, device, peer, options) {
+async function startTest(test, device, peer, options, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
   try { await post("/api/jobs", { test, device, peer, options }); await loadJobs(); }
   catch (e) { alert(e.message); }
 }
 
 // Test z ustawieniami (np. sceny 3D): pola wyboru i przycisk startu. Ustawienia nieuzywane w wybranym trybie sa wyszarzone.
-function optionsBlock(t) {
+function optionsBlock(t, picker) {
   const selects = new Map();
   const fields = t.options.map(o => {
     const select = el("select", { ariaLabel: o.label },
@@ -244,7 +245,12 @@ function optionsBlock(t) {
   sync();
   const start = el("button", {
     className: "action primary", textContent: `Uruchom: ${t.label}`, title: `Czas: ${t.time}`,
-    onclick: () => startTest(t.id, undefined, undefined, Object.fromEntries([...selects].map(([k, s]) => [k, s.value]))),
+    onclick: () => {
+      const options = Object.fromEntries([...selects].map(([k, s]) => [k, s.value]));
+      // Potwierdzenie tylko dla zapisu: tryb "plan" niczego nie zmienia.
+      const ask = t.confirm && options.mode !== "plan" ? `${t.confirm}\n\nDysk: ${picker ? picker.value : ""}` : "";
+      startTest(t.id, t.target && picker ? picker.value : undefined, undefined, options, ask);
+    },
   });
   const defaults = el("button", {
     className: "action", textContent: "Domyślne",
@@ -258,7 +264,8 @@ function optionsBlock(t) {
 }
 
 const GROUPS = [["cpu", "Procesor"], ["ram", "Pamięć RAM"], ["gpu2d", "Grafika 2D: obraz, monitor, bufor ramki"], ["gpu", "Grafika 3D i VRAM"],
-  ["audio", "Dźwięk: wyjścia, wejścia, jakość"], ["disk", "Dyski"], ["net", "Sieć LAN"], ["bench", "Benchmarki"]];
+  ["audio", "Dźwięk: wyjścia, wejścia, jakość"], ["disk", "Dyski"],
+  ["system", "System: rozruch, pliki systemowe i naprawa (Windows 10/11, Ubuntu, Debian)"], ["net", "Sieć LAN"], ["bench", "Benchmarki"]];
 
 async function loadTests() {
   const { tests, disks, nics } = await getJson("/api/tests");
@@ -266,7 +273,7 @@ async function loadTests() {
     const list = tests.filter(t => t.group === id);
     const tools = el("div", { className: "tools" });
     let picker = null, peer = null;
-    if (id === "disk") {
+    if (id === "disk" || id === "system") {
       picker = el("select", { ariaLabel: "Dysk" }, ...disks.map(d =>
         el("option", { value: d.name, textContent: `${d.name}: ${d.model || "nieznany"} (${d.size})` })));
       if (!disks.length) return el("div", { className: "group" }, el("h3", { textContent: title }), "Nie wykryto dysków.");
@@ -281,10 +288,10 @@ async function loadTests() {
     }
     tools.append(...list.filter(t => !t.options.length).map(t => el("button", {
       className: "action", textContent: t.label, title: `Czas: ${t.time}`,
-      onclick: () => startTest(t.id, t.target ? picker.value : undefined, t.peer ? peer.value : undefined),
+      onclick: () => startTest(t.id, t.target ? picker.value : undefined, t.peer ? peer.value : undefined, undefined, t.confirm),
     })));
     return el("div", { className: "group" }, el("h3", { textContent: title }), tools,
-      ...list.filter(t => t.options.length).map(optionsBlock));
+      ...list.filter(t => t.options.length).map(t => optionsBlock(t, picker)));
   });
   $("test-groups").replaceChildren(...groups);
 }
@@ -376,6 +383,8 @@ async function loadJobs() {
       node.files = files.map(name => el("a", { className: "action", href: `/api/results/${name}`, textContent: `Pobierz ${name.endsWith(".csv") ? "CSV" : "JSON"}` }));
       node.stop.before(...node.files);
     }
+    // Po wyszukaniu nosnikow lista w ustawieniach naprawy jest juz aktualna.
+    if (job.test === "sys_media" && job.status !== "running" && !node.reloaded) { node.reloaded = true; loadTests(); }
     const [label, cls] = JOB_STATUS[job.status];
     node.status.textContent = label;
     node.status.className = `${cls} badge`;

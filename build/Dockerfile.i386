@@ -1,0 +1,25 @@
+# Srodowisko budowania wersji archeo: 32-bitowy x86 (i686), Debian 12.
+# Debian 13 nie ma juz jadra ani instalatora i386, wiec system bazuje na Debianie 12 (wsparcie LTS do 2028).
+# Kontener i386 dziala natywnie na 64-bitowym procesorze: narzedzia z src/ kompiluja sie z bibliotekami
+# tej samej wersji Debiana co obraz.
+FROM i386/debian:bookworm-slim
+
+# ttyd: statyczny plik z oficjalnego wydania, suma zgodna z SHA256SUMS wydania.
+# memtest_vulkan nie ma wersji 32-bitowej: test VRAM idzie tu przez bufory ramki (aptester-gfx2d).
+ENV TTYD_VERSION=1.7.7 \
+    TTYD_SHA256=93e112e19c9c0dcc717e98bdba0f43fc50f0c74ae1ba5b572772c507654ed19c
+
+# SDL2 zamiast SDL3 (Debian 12 nie ma SDL3): aptester-gpu3d kompiluje sie z -DAPTESTER_SDL2.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl dosfstools gcc grub-common grub-efi-ia32-bin grub-pc-bin libc6-dev \
+      libasound2-dev libdrm-dev libopengl-dev libgl-dev libsdl2-dev libstb-dev pkg-config \
+      mmdebstrap mtools squashfs-tools xorriso xz-utils \
+ && curl -fsSL -o /opt/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.i686" \
+ && echo "${TTYD_SHA256}  /opt/ttyd" | sha256sum -c - \
+ && chmod 755 /opt/ttyd \
+ && mkdir -p /opt/efi /tmp/debs \
+ && cd /tmp/debs \
+ && apt-get download shim-signed shim-helpers-i386-signed grub-efi-ia32-signed \
+ && for deb in *.deb; do dpkg-deb -x "$deb" /opt/efi; done \
+ && rm -rf /tmp/debs /var/lib/apt/lists/*

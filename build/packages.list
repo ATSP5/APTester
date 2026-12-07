@@ -1,0 +1,150 @@
+# Pakiety Debiana instalowane w systemie APTester.
+# "nazwa [amd64]" lub "nazwa [i386]": tylko w danej wersji (amd64: Debian 13, i386 archeo: Debian 12).
+
+# Baza systemu live
+linux-image-amd64 [amd64]
+# Archeo: jadro z PAE. Pentium M (PAE ukryte w CPUID) startuje z forcepae, ktory GRUB dodaje sam.
+linux-image-686-pae [i386]
+live-boot
+systemd-sysv
+systemd-resolved
+libpam-systemd
+dbus
+udev
+kmod
+bash-completion
+ca-certificates
+less
+nano
+procps
+psmisc
+tmux
+htop
+python3-minimal
+libpython3-stdlib
+
+# Firmware i mikrokod (sieciowki i GPU wielu producentow)
+firmware-linux-free
+firmware-misc-nonfree
+firmware-amd-graphics
+firmware-intel-graphics [amd64]
+firmware-realtek
+firmware-bnx2
+firmware-bnx2x
+firmware-iwlwifi
+firmware-atheros
+firmware-brcm80211
+firmware-mediatek [amd64]
+firmware-libertas
+intel-microcode
+amd64-microcode
+
+# Siec i wykrywalnosc w skanerach
+iproute2
+iputils-ping
+ethtool
+openssh-server
+avahi-daemon
+avahi-utils
+samba
+wsdd2
+iperf3
+ncat
+tcpdump
+mtr-tiny
+curl
+
+# Wi-Fi
+wpasupplicant
+iw
+rfkill
+wireless-regdb
+whiptail
+
+# Interfejs graficzny (pozycja menu "pelna grafika")
+cage
+kbd
+# Archeo (systemd 252): logind pozwala kompozytorowi aktywowac sesje tylko przez polkit (org.freedesktop.login1.chvt).
+polkitd [i386]
+chromium [amd64]
+# Archeo: Chromium wymaga SSE3, Firefox ESR tylko SSE2 (Pentium 4, Pentium M, Athlon 64).
+firefox-esr [i386]
+# Archeo: cage 0.1.4 (Debian 12) bez Xwayland konczy sie bledem "Cannot create XWayland server" na kazdej karcie.
+xwayland [i386]
+# Archeo: zapasowa grafika X11. wlroots 0.15 (cage w Debianie 12) wymaga od sterownika DRM "PRIME import",
+# ktorego nie maja np. bochs-drm (QEMU std), ast, vboxvideo. Xorg ze sterownikiem modesetting go nie potrzebuje.
+xserver-xorg-core [i386]
+xserver-xorg-input-libinput [i386]
+xinit [i386]
+xauth [i386]
+matchbox-window-manager [i386]
+xkb-data
+fonts-dejavu-core
+
+# Diagnostyka: identyfikacja sprzetu
+pciutils
+usbutils
+dmidecode
+lshw
+hwinfo
+inxi
+lsscsi
+cpuid
+i2c-tools
+
+# Diagnostyka: CPU, RAM, zasilanie, bledy sprzetowe
+stress-ng
+memtester
+memtest86+
+lm-sensors
+rasdaemon
+edac-utils
+msr-tools
+
+# Diagnostyka: dyski (testy tylko do odczytu)
+smartmontools
+nvme-cli
+hdparm
+sdparm
+fio
+e2fsprogs
+
+# Kontrola i naprawa systemu na dysku (aptester-system-check): Windows 10/11, Debian, Ubuntu.
+# ntfs-3g: NTFS z ACL i hibernacja; wimtools: pliki z install.wim/esd; syslinux-common: wzorzec kodu MBR;
+# squashfs-tools: pliki z nosnikow live Ubuntu; efibootmgr: wpis rozruchowy UEFI; reszta: kontrola systemow plikow.
+ntfs-3g
+dosfstools
+wimtools
+syslinux-common
+squashfs-tools
+efibootmgr
+lvm2
+xfsprogs
+btrfs-progs
+gdisk
+fdisk
+
+# Diagnostyka: GPU
+mesa-utils
+mesa-vulkan-drivers
+libvulkan1
+libgl1-mesa-dri
+vulkan-tools
+glmark2-es2-drm
+# Test scen 3D (aptester-gpu3d): okno SDL3 (archeo: SDL2) przez KMS lub Wayland, OpenGL przez EGL
+# Grafika 2D (aptester-gfx2d): libdrm, ktora instaluje Mesa
+libsdl3-0 [amd64]
+libsdl2-2.0-0 [i386]
+libegl1
+libegl-mesa0
+libgbm1
+libopengl0
+libgl1
+
+# Dzwiek (aptester-audio): ALSA, speaker-test z nagraniami nazw kanalow, mikser
+alsa-utils
+
+# Benchmarki
+sysbench
+7zip
+mbw

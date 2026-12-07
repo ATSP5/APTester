@@ -235,7 +235,8 @@ fi
 # DIAG=1 (test.ps1 -Diag plik.sh): zamiast testow wykonuje skrypt diagnostyczny w systemie goscia.
 if [[ ${DIAG:-} == 1 ]]; then
   [[ $MODE == gui ]] && sleep 120  # grafika startuje po panelu
-  tr -d '' < /diag.sh | ssh_guest 'bash -s' > "$LOG-diag.txt" 2>&1
+  tr -d '
+' < /diag.sh | ssh_guest 'bash -s' > "$LOG-diag.txt" 2>&1
   monitor "screendump $LOG-diag-monitor.ppm"
   echo "Diagnostyka zapisana: $LOG-diag.txt"
   exit 0
@@ -410,21 +411,21 @@ jq -r '.[] | "      \(.status)\t\(.component)\t\(.detail)"' "$LOG-health.json"
 jq -e --arg d "Dysk $DISK" 'any(.[]; .component == $d)' "$LOG-health.json" >/dev/null && pass "wykryto dysk $DISK" || fail "wykryto dysk $DISK"
 curl "${auth[@]}" -m 300 "http://$GUEST/api/report" > "$LOG-report.json" && jq -e '.sections.pci | length > 0' "$LOG-report.json" >/dev/null \
   && pass "panel: pelny raport" || fail "panel: pelny raport"
-for tool in lspci lsusb dmidecode lshw hwinfo inxi smartctl nvme hdparm sensors stress-ng memtester fio badblocks ethtool iperf3 glmark2-es2-drm glxinfo vulkaninfo ras-mc-ctl aptester-isa aptester-ramtest aptester-ram-test aptester-cpu-test aptester-disk-test aptester-net-test aptester-bench aptester-audio aptester-audio-test aptester-gfx2d aptester-gpu3d speaker-test amixer $VULKAN_TOOLS sysbench $SEVENZIP mbw; do
+for tool in lspci lsusb dmidecode lshw hwinfo inxi smartctl nvme hdparm sensors stress-ng memtester fio badblocks ethtool iperf3 glmark2-es2-drm glxinfo vulkaninfo ras-mc-ctl aptester-isa aptester-ramtest aptester-ram-test aptester-cpu-test aptester-disk-test aptester-net-test aptester-bench aptester-audio aptester-audio-test aptester-gfx2d aptester-gpu3d aptester-system-check ntfs-3g wimlib-imagex fsck.fat efibootmgr unsquashfs speaker-test amixer $VULKAN_TOOLS sysbench $SEVENZIP mbw; do
   ssh_guest "command -v $tool" >/dev/null || fail "brak narzedzia $tool"
 done
 pass "narzedzia diagnostyczne sprawdzone"
 
-run_job() {  # test, urzadzenie, limit sekund
+run_job() {  # test, urzadzenie, limit sekund [, ustawienia JSON [, nazwa logu]]
   local body id status
-  body=$(jq -nc --arg t "$1" --arg d "$2" '{test:$t, device:(if $d == "" then null else $d end)}')
+  body=$(jq -nc --arg t "$1" --arg d "$2" --argjson o "${4:-{\}}" '{test:$t, device:(if $d == "" then null else $d end), options:$o}')
   id=$(curl "${auth[@]}" -H 'X-APTester: 1' -d "$body" "http://$GUEST/api/jobs" | jq -r .id)
   for _ in $(seq 1 $(($3 / 3))); do
     status=$(curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .status')
     [[ $status != running ]] && break
     sleep 3
   done
-  curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .output' > "$LOG-job-$1.txt"
+  curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .output' > "$LOG-job-${5:-$1}.txt"
   echo "$status"
 }
 [[ $(run_job cpu "" 720) == passed ]] && pass "test CPU" || fail "test CPU"
@@ -432,6 +433,29 @@ run_job() {  # test, urzadzenie, limit sekund
 [[ $(run_job disk_surface "$DISK" 120) == passed ]] && pass "skan powierzchni dysku" || fail "skan powierzchni dysku"
 [[ $(run_job disk_load "$DISK" 240) == passed ]] && pass "obciazenie dysku" || fail "obciazenie dysku"
 [[ $ARCH == amd64 ]] && { jq -e 'any(.[]; (.component | startswith("Dysk nvme")) and (.detail | test("zużycie")))' "$LOG-health.json" >/dev/null && pass "stan: zuzycie dysku NVMe" || fail "stan: zuzycie dysku NVMe"; }
+
+echo; echo "--- Kontrola i naprawa systemu na dysku ---"
+# Dysk testowy dostaje GPT z partycja EFI (FAT32) i NTFS; potem niszczymy glowny GPT i sektor rozruchowy NTFS.
+PART=$DISK; [[ $DISK == nvme* ]] && PART=${DISK}p
+ssh_guest "wipefs -a -q /dev/$DISK && printf 'label: gpt
+size=100M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+' | sfdisk -q /dev/$DISK   && udevadm settle && mkfs.fat -F32 -s 1 -n SYSTEM /dev/${PART}1 >/dev/null && mkntfs -Q -L Windows /dev/${PART}2 >/dev/null"   && pass "system: przygotowany dysk z ESP i NTFS" || fail "system: przygotowanie dysku"
+curl "${auth[@]}" "http://$GUEST/api/tests" | jq -e '[.tests[] | select(.group == "system") | .id] | index("sys_scan") and index("sys_repair") and index("sys_media")' >/dev/null   && pass "panel: grupa System" || fail "panel: grupa System"
+[[ $(run_job sys_scan "$DISK" 300 '{}' sys_scan-ok) == passed ]] && pass "system: kontrola zdrowego dysku" || fail "system: kontrola zdrowego dysku"
+grep -q "sektor rozruchowy NTFS i jego kopia poprawne" "$LOG-job-sys_scan-ok.txt" && grep -q "sektor rozruchowy FAT32 i jego kopia poprawne" "$LOG-job-sys_scan-ok.txt"   && pass "system: sektory rozruchowe NTFS i FAT32 sprawdzone" || fail "system: sektory rozruchowe"
+# Najpierw sektor NTFS (przez partycje), potem GPT: po zapisie do dysku udev odczytuje tablice na nowo i partycje
+# znikaja, a dd do nieistniejacego /dev/...2 utworzyloby zwykly plik. Dalej sektor NTFS czytamy przez dysk.
+NTFS_START=$(ssh_guest "cat /sys/class/block/${PART}2/start")
+ssh_guest "[ -b /dev/${PART}2 ] && dd if=/dev/zero of=/dev/${PART}2 bs=512 count=1 conv=notrunc,fsync 2>/dev/null && dd if=/dev/zero of=/dev/$DISK bs=512 seek=1 count=1 conv=notrunc,fsync 2>/dev/null; sync; udevadm settle"
+ntfs_sector0() { ssh_guest "dd if=/dev/$DISK bs=512 skip=$NTFS_START count=1 iflag=direct 2>/dev/null | tr -d '\0' | wc -c"; }
+[[ $(run_job sys_scan "$DISK" 300 '{}' sys_scan-bad) == failed ]] && grep -q "główny nagłówek uszkodzony" "$LOG-job-sys_scan-bad.txt"   && grep -q "sektor rozruchowy NTFS uszkodzony" "$LOG-job-sys_scan-bad.txt" && pass "system: uszkodzony GPT i sektor NTFS wykryte" || fail "system: wykrycie uszkodzen"
+run_job sys_repair "$DISK" 300 '{"mode":"plan","media":"none"}' sys_repair-plan >/dev/null
+[[ $(ntfs_sector0) == 0 ]] && grep -q "Plan naprawy" "$LOG-job-sys_repair-plan.txt"   && pass "system: plan naprawy bez zapisu" || fail "system: plan naprawy"
+[[ $(run_job sys_repair "$DISK" 600 '{"mode":"auto","media":"none"}' sys_repair-auto) == passed ]] && pass "system: naprawa automatyczna" || fail "system: naprawa automatyczna"
+ssh_guest "sgdisk -v /dev/$DISK | grep -q 'No problems found' && ntfsfix -n /dev/${PART}2 >/dev/null" && pass "system: GPT i NTFS poprawne po naprawie" || fail "system: stan po naprawie"
+[[ $(run_job sys_media "" 120) == passed ]] && pass "system: wyszukiwanie nosnikow" || fail "system: wyszukiwanie nosnikow"
+grep -qiE "^/dev/.*aptester" "$LOG-job-sys_media.txt" && fail "system: nosnik APTester uznany za instalacyjny" || pass "system: nosnik APTester pominiety"
 
 echo; echo "--- Wykrywanie usterek: instrukcje CPU ---"
 [[ $(run_job cpu_isa "" 240) == passed ]] && pass "instrukcje: zdrowy CPU zaliczony" || fail "instrukcje: zdrowy CPU"
@@ -523,7 +547,7 @@ run_net() {  # test, limit: jak run_job, z komputerem iperf3
     [[ $status != running ]] && break
     sleep 3
   done
-  curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .output' > "$LOG-job-$1.txt"
+  curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .output' > "$LOG-job-${5:-$1}.txt"
   echo "$status"
 }
 [[ $(run_net net 180) == passed ]] && grep -Eq 'wysylanie: [0-9.]+ Mbits' "$LOG-job-net.txt" && pass "LAN: test z iperf3" || fail "LAN: test z iperf3"
@@ -617,7 +641,7 @@ run_opts() {  # test, ustawienia JSON, limit sekund: jak run_job, z ustawieniami
     [[ $status != running ]] && break
     sleep 3
   done
-  curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .output' > "$LOG-job-$1.txt"
+  curl "${auth[@]}" "http://$GUEST/api/jobs" | jq -r --arg i "$id" '.[] | select(.id == $i) | .output' > "$LOG-job-${5:-$1}.txt"
   echo "$status"
 }
 
