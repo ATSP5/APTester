@@ -1,199 +1,203 @@
 # APTester
 
-Bootowalny system (Linux, Debian 13) do diagnozy podzespołów PC. Działa z pendrive'a, niczego nie instaluje na komputerze i można go obsługiwać przez sieć, także gdy monitor nie pokazuje obrazu.
+**English** | [Polski](README.pl.md)
 
-## Budowanie
+A bootable Linux system (Debian 13) for diagnosing PC hardware. It runs from a USB stick, installs nothing on the computer, and can be operated over the network, even when the monitor shows no picture.
 
-Wymagany Docker Desktop.
+> **Language note.** The web panel, console messages and test reports are in Polish. In this README, panel labels are given in English followed by the original Polish label in italics, e.g. **Status** (*Stan*), so you can find them on screen.
 
-```powershell
-.\build.ps1                      # hasło domyślne: aptester
-.\build.ps1 -Password "moje"     # własne hasło
-```
+## Building
 
-Wynik: `dist\aptester-<wersja>-amd64.iso`.
-
-Wersja archeo dla komputerów 32-bitowych (opis w rozdziale [Wersja archeo](#wersja-archeo-32-bit)):
+Requires Docker Desktop.
 
 ```powershell
-.\build.ps1 -Arch i386          # dist\aptester-<wersja>-archeo-i386.iso
-.\build.ps1 -Arch all           # obie wersje
+.\build.ps1                      # default password: aptester
+.\build.ps1 -Password "mine"     # custom password
 ```
 
-## Wgrywanie na pendrive
+Output: `dist\aptester-<version>-amd64.iso`.
 
-Pendrive zostanie w całości nadpisany.
+The archeo edition for 32-bit computers (see [Archeo edition](#archeo-edition-32-bit)):
 
-- **Rufus:** wybierz ISO, a gdy program zapyta o tryb zapisu, wybierz **DD**.
-- **balenaEtcher:** wybierz ISO i pendrive.
+```powershell
+.\build.ps1 -Arch i386          # dist\aptester-<version>-archeo-i386.iso
+.\build.ps1 -Arch all           # both editions
+```
+
+## Writing to a USB stick
+
+The USB stick will be completely overwritten.
+
+- **Rufus:** select the ISO and, when asked for the write mode, choose **DD**.
+- **balenaEtcher:** select the ISO and the USB stick.
 - **Linux:** `sudo dd if=aptester-*.iso of=/dev/sdX bs=4M status=progress conv=fsync`
 
-Obraz uruchamia się w trybie BIOS i UEFI, także przy włączonym Secure Boot.
+The image boots in BIOS and UEFI mode, including with Secure Boot enabled.
 
-### Maszyna wirtualna
+### Virtual machine
 
-Wersja główna jest 64-bitowa. W VirtualBox ustaw typ `Other/Unknown (64-bit)` albo `Debian (64-bit)`, a dla wersji archeo `Debian (32-bit)`. Aby skanery w sieci widziały maszynę, ustaw kartę sieciową na **mostkowaną**: w trybie NAT jest ona ukryta przed siecią.
+The main edition is 64-bit. In VirtualBox, set the type to `Other/Unknown (64-bit)` or `Debian (64-bit)`, and `Debian (32-bit)` for the archeo edition. For network scanners to see the machine, set the network adapter to **Bridged**: in NAT mode it is hidden from the network.
 
-## Użycie
+## Usage
 
-1. Podłącz komputer kablem Ethernet do sieci lub wprost do laptopa.
-2. Uruchom komputer z pendrive'a. Menu wybierze domyślną pozycję po 5 sekundach.
-3. Znajdź komputer w skanerze sieci albo otwórz `http://aptester.local/`.
+1. Connect the computer with an Ethernet cable to the network or directly to a laptop.
+2. Boot the computer from the USB stick. The menu picks the default entry after 5 seconds.
+3. Find the computer in a network scanner or open `http://aptester.local/`.
 
-Adres IP i nazwę komputera zobaczysz też na jego monitorze, jeśli działa.
+If the monitor works, it also shows the IP address and the computer name.
 
-### Logowanie
+### Logging in
 
-| Pole | Wartość |
+| Field | Value |
 |---|---|
-| Użytkownik | `root` |
-| Hasło | `aptester` (lub ustawione przez `.\build.ps1 -Password`) |
+| User | `root` |
+| Password | `aptester` (or the one set with `.\build.ps1 -Password`) |
 
-Te same dane działają w panelu WWW, SSH i terminalu w przeglądarce. Przeglądarka pokaże przy logowaniu ostrzeżenie o braku prywatności, bo panel używa HTTP bez szyfrowania.
+The same credentials work in the web panel, SSH and the browser terminal. The browser warns that the connection is not private when you log in, because the panel uses unencrypted HTTP.
 
-### Diagnoza krok po kroku
+### Step-by-step diagnosis
 
-1. **Sprawdź zakładkę Stan.** Przejrzyj listę podzespołów i zacznij od pozycji `AWARIA` i `UWAGA`.
-2. **Uruchom testy w zakładce Testy.** Wyniki widać na bieżąco, a test można przerwać. Testy dysku działają na dysku wybranym z listy.
-3. **Sprawdź szczegóły.** Zakładka Szczegóły pokazuje m.in. spis sprzętu, dane SMART, czujniki i błędy jądra.
-4. **Zapisz wyniki.** Przycisk **Pobierz pełny raport** w zakładce Stan zapisuje plik JSON ze stanem sprzętu, wynikami testów i dziennikami. Po wyłączeniu komputera wyniki znikają, bo system niczego nie zapisuje na dyskach.
-5. **Wyłącz komputer.** Użyj przycisków w zakładce **Dostęp** albo wpisz `poweroff` lub `reboot` w konsoli.
+1. **Check the Status tab** (*Stan*). Go through the list of components, starting with `AWARIA` (failure) and `UWAGA` (warning) entries.
+2. **Run tests in the Tests tab** (*Testy*). Results are shown live, and a test can be stopped. Disk tests run on the disk selected from the list.
+3. **Check the details.** The Details tab (*Szczegóły*) shows, among other things, the hardware inventory, SMART data, sensors and kernel errors.
+4. **Save the results.** The **Download full report** button (*Pobierz pełny raport*) in the Status tab saves a JSON file with the hardware state, test results and logs. Results are lost when the computer is switched off, because the system writes nothing to the disks.
+5. **Shut down.** Use the buttons in the **Access** tab (*Dostęp*) or type `poweroff` or `reboot` in the console.
 
-### Pozycje menu startowego
+### Boot menu entries
 
-| Pozycja | Na monitorze | Sterowniki GPU |
+| Entry | On the monitor | GPU drivers |
 |---|---|---|
-| **Sieć + bezpieczny tryb GPU** (domyślna) | stan komputera i konsola | ładowane dopiero przez test GPU |
-| **Pełna grafika** | panel WWW bez logowania, z terminalem; **Terminal → Przełącz na konsolę** pokazuje konsolę, a `chvt 7` wraca do panelu | ładowane od startu |
-| **Grafika VESA** | jak domyślna, ale z trybem graficznym VESA (BIOS) lub GOP (UEFI) od startu: obraz dla testów 2D na kartach bez sterownika | nieładowane |
-| **Tryb awaryjny** | stan komputera i konsola; start z `nomodeset`, bez APIC, IOMMU i oszczędzania energii PCIe | nie działają przez `nomodeset` |
-| **Wczytaj do RAM** | jak domyślna, ale pendrive można wyjąć po starcie | ładowane dopiero przez test GPU |
-| **Memtest86+** | osobny test RAM, bez Linuksa i bez sieci; przy Secure Boot może się nie uruchomić | nie dotyczy |
+| **Network + safe GPU mode** (default) | computer status and a console | loaded only by the GPU test |
+| **Full graphics** | web panel without login, with a terminal; **Terminal → Switch to console** (*Przełącz na konsolę*) shows the console, and `chvt 7` returns to the panel | loaded at boot |
+| **VESA graphics** | like the default, but with VESA (BIOS) or GOP (UEFI) graphics mode from boot: a picture for 2D tests on cards without a driver | not loaded |
+| **Safe mode** | computer status and a console; boots with `nomodeset`, without APIC, IOMMU and PCIe power saving | do not work because of `nomodeset` |
+| **Load into RAM** | like the default, but the USB stick can be removed after boot | loaded only by the GPU test |
+| **Memtest86+** | separate RAM test, without Linux and without network; may not start with Secure Boot | not applicable |
 
-Jeśli w pełnej grafice interfejs nie wystartuje, na monitorze zostaje konsola, a dostęp przez sieć dalej działa.
+If the interface fails to start in full graphics mode, the console stays on the monitor and network access keeps working.
 
-### Konsola
+### Console
 
-Polecenia wpiszesz od razu na monitorze, pod stanem komputera, w SSH, w zakładce **Terminal** panelu albo na porcie COM.
+You can type commands directly on the monitor below the computer status, over SSH, in the panel's **Terminal** tab, or on a COM port.
 
-### Port COM
+### COM port
 
-| Parametr | Wartość |
+| Parameter | Value |
 |---|---|
-| Parametry | 115200 8N1, bez kontroli przepływu |
-| Porty na płycie | wszystkie wykryte (`ttyS*`) |
-| Konwertery USB | `ttyUSB*` i `ttyACM*`, np. FTDI, CP210x, CH340, PL2303, także podłączone po starcie |
-| Logowanie | automatyczne, bez hasła |
+| Settings | 115200 8N1, no flow control |
+| Motherboard ports | all detected (`ttyS*`) |
+| USB converters | `ttyUSB*` and `ttyACM*`, e.g. FTDI, CP210x, CH340, PL2303, including ones plugged in after boot |
+| Login | automatic, no password |
 
-Na drugim komputerze użyj np. PuTTY (tryb Serial, 115200). Po połączeniu naciśnij Enter. Na `ttyS0` widać też komunikaty jądra, które mogą przeplatać się z wpisywanymi poleceniami. Wyłączysz je poleceniem `dmesg -n 1`, ale wyłączy to także netconsole.
+On the other computer, use e.g. PuTTY (Serial mode, 115200). Press Enter after connecting. `ttyS0` also shows kernel messages, which can interleave with the commands you type. `dmesg -n 1` turns them off, but it also turns off netconsole.
 
-Połączenie dwóch komputerów przez port COM wymaga kabla null-modem.
+Connecting two computers through COM ports requires a null-modem cable.
 
 ### Wi-Fi
 
-W konsoli lub na porcie COM wpisz `wifi`, wybierz sieć, podaj hasło i wybierz DHCP albo stały adres. To samo zrobisz w zakładce **Sieć** panelu.
+In the console or on a COM port, type `wifi`, choose a network, enter the password and choose DHCP or a static address. You can do the same in the panel's **Network** tab (*Sieć*).
 
-Bez menu:
+Without the menu:
 
 ```bash
 wifi status
 wifi scan
-echo 'haslo' | wifi connect "Nazwa sieci"
-echo 'haslo' | wifi connect "Nazwa sieci" --ip 192.168.1.50/24 --gateway 192.168.1.1 --dns 192.168.1.1
+echo 'password' | wifi connect "Network name"
+echo 'password' | wifi connect "Network name" --ip 192.168.1.50/24 --gateway 192.168.1.1 --dns 192.168.1.1
 wifi disconnect
 ```
 
-- Ustawienia działają do wyłączenia komputera i trzeba je podać po każdym starcie.
-- Hasła nie da się podać bez monitora, sieci i portu COM. Taki komputer wymaga przejściówki USB-Ethernet.
-- Przy Wi-Fi netconsole zwykle nie działa, więc po zawieszeniu jądra komunikaty mogą nie dotrzeć przez sieć.
+- Settings last until the computer is switched off and must be entered after every boot.
+- Without a monitor, network or COM port, there is no way to enter the password. Such a computer needs a USB-Ethernet adapter.
+- Netconsole usually does not work over Wi-Fi, so kernel messages may not reach the network after a kernel hang.
 
-Statusy podzespołów:
+Component statuses:
 
-| Status | Znaczenie |
+| Status | Meaning |
 |---|---|
-| `OK` | nie wykryto problemu |
-| `UWAGA` | warto sprawdzić, np. wysoka temperatura, błędy w dzienniku albo ograniczone łącze PCIe |
-| `AWARIA` | wykryto poważny błąd, np. SMART zgłasza awarię albo karta nie odpowiada |
-| `INFO` | brak oceny, np. dysk nie udostępnia danych SMART |
+| `OK` | no problem detected |
+| `UWAGA` (warning) | worth checking, e.g. high temperature, errors in the log or a degraded PCIe link |
+| `AWARIA` (failure) | a serious fault was detected, e.g. SMART reports a failure or a card does not respond |
+| `INFO` | not rated, e.g. the disk does not provide SMART data |
 
-Status `OK` oznacza tylko, że ta szybka kontrola nie znalazła problemu. Dopiero testy obciążają sprzęt.
+`OK` only means that this quick check found no problem. Only the tests put load on the hardware.
 
-Zakładka **Monitor** pokazuje na żywo obciążenie każdego wątku, taktowanie, moc procesora (jeśli jest czujnik), RAM, dyski, sieć, karty graficzne, temperatury i wentylatory.
+The **Monitor** tab shows live per-thread load, clock speeds, CPU power (if there is a sensor), RAM, disks, network, graphics cards, temperatures and fans.
 
-Testy w panelu:
+Tests in the panel:
 
-| Test | Co robi | Czas |
+| Test | What it does | Duration |
 |---|---|---|
-| CPU: pełny test | instrukcje na każdym wątku, potem obciążenie; temperatura, taktowanie, ograniczenia termiczne, błędy MCE | ok. 5 min |
-| CPU: instrukcje na każdym wątku | wykonuje każdą grupę instrukcji i porównuje wynik z obliczeniem referencyjnym | ok. 1 min |
-| RAM: szybkie obciążenie | obciąża 80% pamięci i weryfikuje dane | 2 min |
-| RAM: pełny test z adresami błędów | 10 wzorców w 2 przebiegach; adresy fizyczne, uszkodzone bity, wskazówka o kości | minuty do godzin |
-| GPU 2D: wyjścia, monitory i tryby | złącza, stan podłączenia, nazwa monitora z EDID, tryby obrazu | kilka sekund |
-| GPU 2D: obrazy testowe na monitorze | pasy, pełne kolory, gradienty, szachownica 1 px, siatka z ramką, ruchomy pas | ok. 1 min |
-| GPU 2D: bufor ramki i odświeżanie | zapis, odczyt i kopiowanie w pamięci obrazu, wypełnianie, pełne przerysowanie, zmierzone odświeżanie i opuszczone klatki | ok. 30 s |
-| GPU 2D: pamięć przez bufory ramki | wzorce w buforach obrazu, przesunięcia i bity błędów; VRAM także starych kart bez Vulkana | sekundy do minut |
-| GPU 3D: sterownik i renderowanie | ładuje sterownik i uruchamia `glmark2` | kilka minut |
-| GPU: pamięć VRAM | `memtest_vulkan`: zapis i odczyt pamięci karty, adresy i bity błędów | 6 min na kartę |
-| GPU 3D: obciążenie | długie renderowanie; temperatura, moc, błędy sterownika | 10 min |
-| GPU 3D: sceny do 1 FPS | sceny na monitorze od sześcianu do tysięcy obiektów, z wybranymi ustawieniami; FPS, obciążenie GPU, VRAM, temperatury, wierzchołki | od kilku do kilkudziesięciu minut |
-| Dźwięk: karty, kodeki i gniazda | karty, kodeki, urządzenia odtwarzania i nagrywania, formaty, stan gniazd, monitory HDMI z dźwiękiem, błędy kodeka | kilka sekund |
-| Dźwięk: wyjścia | sygnał kolejno na każdym kanale każdego wyjścia; błędy karty, przerwy, zegar karty | kilka sekund na kanał |
-| Dźwięk: wejścia | poziom, szum, składowa stała, przydźwięk 50/60 Hz, przester, cyfrowa cisza, zablokowane bity | kilka sekund na wejście |
-| Dźwięk: jakość w pętli | wyjście → kabel → wejście: THD, THD+N, SNR, pasmo, przesłuch, zamiana kanałów, trzaski, opóźnienie | ok. 15 s |
-| Dźwięk: głośniczek systemowy | 5 tonów na PC speakerze | 3 s |
-| Dysk: autotest SMART | krótki lub pełny autotest dysku | od kilku minut do godzin |
-| Dysk: prędkość odczytu | mierzy odczyt sekwencyjny | 30 s |
-| Dysk: obciążenie odczytem | losowy odczyt z dużą kolejką; opóźnienia i błędy I/O | 2 min |
-| Dysk: skan powierzchni | czyta cały dysk i podaje numery uszkodzonych LBA | zależnie od dysku, nawet godziny |
-| System: kontrola dysku, rozruchu i plików | tablica partycji, sektory rozruchowe, systemy plików, rozruch BIOS/UEFI i pliki systemowe Windows 10/11, Debiana i Ubuntu; bez zapisu | od 1 do kilkunastu minut |
-| System: naprawa z nośnika instalacyjnego | plan albo naprawa automatyczna: kopiuje brakujące i uszkodzone pliki z nośnika, odtwarza sektory rozruchowe i pliki rozruchowe | kilka minut |
-| System: wyszukaj nośniki instalacyjne | szuka pendrive'ów, płyt i plików ISO z Windows, Debianem i Ubuntu | kilkanaście sekund |
-| LAN: łącze, błędy, utrata pakietów | prędkość łącza, autotest karty, utrata pakietów, liczniki błędów, obciążenie przez `iperf3` | ok. 1 min |
-| Benchmarki: CPU, RAM, GPU 3D i VRAM, grafika 2D, dysk, LAN | wyniki liczbowe do porównań | od 1 do kilku minut |
+| CPU: full test<br>*CPU: pełny test* | instructions on every thread, then load; temperature, clock speed, thermal throttling, MCE errors | approx. 5 min |
+| CPU: instructions on every thread<br>*CPU: instrukcje na każdym wątku* | runs each instruction group and compares the result with a reference calculation | approx. 1 min |
+| RAM: quick load<br>*RAM: szybkie obciążenie* | loads 80% of memory and verifies the data | 2 min |
+| RAM: full test with error addresses<br>*RAM: pełny test z adresami błędów* | 10 patterns in 2 passes; physical addresses, faulty bits, a hint about the module | minutes to hours |
+| GPU 2D: outputs, monitors and modes<br>*GPU 2D: wyjścia, monitory i tryby* | connectors, connection state, monitor name from EDID, display modes | a few seconds |
+| GPU 2D: test patterns on the monitor<br>*GPU 2D: obrazy testowe na monitorze* | bars, solid colours, gradients, 1 px checkerboard, grid with a border, moving bar | approx. 1 min |
+| GPU 2D: framebuffer and refresh<br>*GPU 2D: bufor ramki i odświeżanie* | write, read and copy in video memory, fills, full redraw, measured refresh rate and dropped frames | approx. 30 s |
+| GPU 2D: memory through framebuffers<br>*GPU 2D: pamięć przez bufory ramki* | patterns in display buffers, offsets and error bits; VRAM also on old cards without Vulkan | seconds to minutes |
+| GPU 3D: driver and rendering<br>*GPU 3D: sterownik i renderowanie* | loads the driver and runs `glmark2` | a few minutes |
+| GPU: VRAM<br>*GPU: pamięć VRAM* | `memtest_vulkan`: writes and reads card memory, error addresses and bits | 6 min per card |
+| GPU 3D: load<br>*GPU 3D: obciążenie* | long rendering run; temperature, power, driver errors | 10 min |
+| GPU 3D: scenes down to 1 FPS<br>*GPU 3D: sceny do 1 FPS* | scenes on the monitor from a cube to thousands of objects, with chosen settings; FPS, GPU load, VRAM, temperatures, vertices | from a few to tens of minutes |
+| Audio: cards, codecs and jacks<br>*Dźwięk: karty, kodeki i gniazda* | cards, codecs, playback and capture devices, formats, jack state, HDMI monitors with audio, codec errors | a few seconds |
+| Audio: outputs<br>*Dźwięk: wyjścia* | a signal on each channel of each output in turn; card errors, dropouts, card clock | a few seconds per channel |
+| Audio: inputs<br>*Dźwięk: wejścia* | level, noise, DC offset, 50/60 Hz hum, clipping, digital silence, stuck bits | a few seconds per input |
+| Audio: loopback quality<br>*Dźwięk: jakość w pętli* | output → cable → input: THD, THD+N, SNR, frequency response, crosstalk, swapped channels, clicks, latency | approx. 15 s |
+| Audio: PC speaker<br>*Dźwięk: głośniczek systemowy* | 5 tones on the PC speaker | 3 s |
+| Disk: SMART self-test<br>*Dysk: autotest SMART* | short or extended disk self-test | from a few minutes to hours |
+| Disk: read speed<br>*Dysk: prędkość odczytu* | measures sequential reads | 30 s |
+| Disk: read load<br>*Dysk: obciążenie odczytem* | random reads with a deep queue; latency and I/O errors | 2 min |
+| Disk: surface scan<br>*Dysk: skan powierzchni* | reads the whole disk and lists bad LBAs | depends on the disk, up to hours |
+| System: check disk, boot and files<br>*System: kontrola dysku, rozruchu i plików* | partition table, boot sectors, file systems, BIOS/UEFI boot and system files of Windows 10/11, Debian and Ubuntu; read-only | from 1 to over ten minutes |
+| System: repair from installation media<br>*System: naprawa z nośnika instalacyjnego* | a plan or an automatic repair: copies missing and damaged files from the media, restores boot sectors and boot files | a few minutes |
+| System: find installation media<br>*System: wyszukaj nośniki instalacyjne* | looks for USB sticks, discs and ISO files with Windows, Debian and Ubuntu | over ten seconds |
+| LAN: link, errors, packet loss<br>*LAN: łącze, błędy, utrata pakietów* | link speed, NIC self-test, packet loss, error counters, load through `iperf3` | approx. 1 min |
+| Benchmarks: CPU, RAM, GPU 3D and VRAM, 2D graphics, disk, LAN<br>*Benchmarki* | numerical results for comparison | from 1 to several minutes |
 
-### Kontrola i naprawa systemu na dysku
+### Checking and repairing the installed system
 
-Grupa **System** w panelu sprawdza zainstalowany system bez jego uruchamiania. Obsługuje Windows 10, Windows 11, Debiana i Ubuntu. Wybierz dysk z systemem i uruchom **System: kontrola**. Kontrola niczego nie zapisuje.
+The **System** group in the panel checks the installed operating system without booting it. It supports Windows 10, Windows 11, Debian and Ubuntu. Select the disk with the system and run **System: check** (*System: kontrola*). The check writes nothing.
 
-Co sprawdza:
+What it checks:
 
-- **Tablica partycji.** MBR i rozszerzone (EBR), GPT z sumami CRC32 nagłówka i wpisów oraz kopią zapasową na końcu dysku, kod rozruchowy w MBR.
-- **Sektory rozruchowe.** NTFS (BPB, kopia na końcu woluminu, pole „hidden sectors”, rodzaj kodu rozruchowego) i FAT32 (kopia w sektorze 6, FSInfo). System plików ze zniszczonym sektorem 0 rozpoznaje po kopii.
-- **Systemy plików.** `ntfsfix -n`, `fsck.fat -n`, `e2fsck -n`, `xfs_repair -n`, `btrfs check`, wszystko bez zapisu.
-- **Windows.** Pliki rejestru (budowa, sumy kontrolne), krytyczne pliki systemowe i sterowniki startowe z rejestru. Każdy plik porównuje z katalogami podpisów (`CatRoot`) samego systemu, więc wykrywa zmianę choćby jednego bajtu. Poziom **Pełna** sprawdza wszystkie pliki z `System32`.
-- **Rozruch Windows.** Pliki na partycji EFI (`bootmgfw.efi`, `bootx64.efi`), BCD i to, czy wskazuje właściwą partycję, `bootmgr` i kod MBR przy BIOS, wpisy NVRAM UEFI.
-- **Debian i Ubuntu.** Sumy MD5 plików pakietów podstawowych i rozruchowych z bazy `dpkg` (poziom **Pełna**: wszystkich pakietów), dowiązania bibliotek, jądro, initrd, `modules.dep`, `grub.cfg` (UUID i jądra), GRUB w MBR i na partycji EFI, `/etc/fstab`. Pomija dokumentację i tłumaczenia wyłączone regułami `path-exclude` dpkg.
+- **Partition table.** MBR and extended partitions (EBR), GPT with CRC32 checksums of the header and entries and the backup copy at the end of the disk, MBR boot code.
+- **Boot sectors.** NTFS (BPB, the copy at the end of the volume, the "hidden sectors" field, the kind of boot code) and FAT32 (copy in sector 6, FSInfo). A file system with a destroyed sector 0 is recognised from its copy.
+- **File systems.** `ntfsfix -n`, `fsck.fat -n`, `e2fsck -n`, `xfs_repair -n`, `btrfs check`, all without writing.
+- **Windows.** Registry hives (structure, checksums), critical system files and boot-start drivers from the registry. Each file is compared against the system's own signature catalogs (`CatRoot`), so even a single changed byte is detected. The **Full** level (*Pełna*) checks all files in `System32`.
+- **Windows boot.** Files on the EFI partition (`bootmgfw.efi`, `bootx64.efi`), the BCD and whether it points to the right partition, `bootmgr` and MBR code for BIOS, UEFI NVRAM entries.
+- **Debian and Ubuntu.** MD5 sums of files from essential and boot packages from the `dpkg` database (**Full** level: all packages), library links, kernel, initrd, `modules.dep`, `grub.cfg` (UUIDs and kernels), GRUB in the MBR and on the EFI partition, `/etc/fstab`. Documentation and translations excluded by dpkg `path-exclude` rules are skipped.
 
-Wynik wymienia każdy uszkodzony lub brakujący plik z nazwą i powodem.
+The result lists every damaged or missing file by name, with the reason.
 
-**Naprawa.** Podłącz nośnik instalacyjny tego samego systemu: pendrive, płytę albo dysk z plikiem ISO (w katalogu głównym lub do dwóch poziomów niżej). Uruchom **System: wyszukaj nośniki**, a potem **System: naprawa**. Tryby:
+**Repair.** Connect installation media for the same system: a USB stick, a disc, or a disk with an ISO file (in the root directory or up to two levels below). Run **System: find media** (*System: wyszukaj nośniki*), then **System: repair** (*System: naprawa*). Modes:
 
-- **Automatyczny.** Wyszukuje na nośniku brakujące i uszkodzone pliki i kopiuje je na dysk, a potem ponownie sprawdza system.
-- **Tylko plan.** Pokazuje, co zostałoby zrobione, bez zapisu.
+- **Automatic** (*automatyczny*). Finds the missing and damaged files on the media, copies them to the disk, then checks the system again.
+- **Plan only** (*tylko plan*). Shows what would be done, without writing.
 
-Co naprawia:
+What it repairs:
 
-- Odtwarza GPT z kopii zapasowej i sektory rozruchowe NTFS/FAT32 z ich kopii.
-- Poprawia pole „hidden sectors” i zapisuje standardowy kod MBR.
-- Uruchamia naprawę systemu plików.
-- Kopiuje pliki Windows z `install.wim`/`install.esd` nośnika albo z `WinSxS` naprawianego systemu.
-  - Plik trafia na dysk tylko wtedy, gdy jego skrót jest w katalogach podpisów naprawianego systemu, czyli jest to dokładnie ta wersja, której system oczekuje.
-  - Inną wersję skopiuje dopiero po zaznaczeniu takiej zgody w ustawieniach.
-- Przywraca rejestr z `RegBack` i pliki rozruchowe z `Windows\Boot` (tak jak `bcdboot`, bez BCD).
-- Pliki pakietów Debiana i Ubuntu przywraca z plików `.deb` na nośniku lub w `/var/cache/apt/archives` (ta sama wersja, zgodna suma MD5) albo z obrazu squashfs nośnika live.
-- W razie potrzeby uruchamia `update-initramfs`, `update-grub` i `grub-install`.
+- Restores the GPT from its backup and NTFS/FAT32 boot sectors from their copies.
+- Fixes the "hidden sectors" field and writes standard MBR code.
+- Runs the file system repair.
+- Copies Windows files from the media's `install.wim`/`install.esd` or from the `WinSxS` of the system being repaired.
+  - A file is written to the disk only if its hash is in the repaired system's signature catalogs, i.e. it is exactly the version the system expects.
+  - A different version is copied only after you allow it in the settings.
+- Restores the registry from `RegBack` and boot files from `Windows\Boot` (like `bcdboot`, without the BCD).
+- Restores Debian and Ubuntu package files from `.deb` files on the media or in `/var/cache/apt/archives` (same version, matching MD5 sum), or from the squashfs image of live media.
+- Runs `update-initramfs`, `update-grub` and `grub-install` when needed.
 
-Każdy zastąpiony plik trafia najpierw do kopii: `APTester-backup` na partycji Windows, `/var/backups/aptester` w Linuksie.
+Every replaced file is first backed up: to `APTester-backup` on the Windows partition, or to `/var/backups/aptester` on Linux.
 
-Gdy czegoś nie da się naprawić, wynik pokazuje komunikat **BRAK NAPRAWY** i podsumowanie **Co dalej** z konkretnym poleceniem. Przykłady:
+When something cannot be repaired, the result shows **BRAK NAPRAWY** (no repair) and a **Co dalej** (what next) summary with a specific command. Examples:
 
-- Na nośniku nie ma pliku w tej wersji.
-- BCD jest uszkodzony. Z Linuksa nie da się go odtworzyć, więc komunikat podaje polecenie `bcdboot`.
-- Brakuje wzorca kodu rozruchowego NTFS. Komunikat podaje polecenie `bootsect /nt60`.
+- The media does not contain the file in this version.
+- The BCD is damaged. It cannot be rebuilt from Linux, so the message gives the `bcdboot` command.
+- The NTFS boot code template is missing. The message gives the `bootsect /nt60` command.
 
-Windows wyłączony z szybkim uruchamianiem (hibernacją) można sprawdzić, ale naprawa wymaga zgody na usunięcie stanu hibernacji. Bez tej zgody wynik prosi o pełne wyłączenie Windows (`shutdown /s /t 0`).
+Windows that was shut down with Fast Startup (hibernation) can be checked, but repairing it requires permission to remove the hibernation state. Without that permission, the result asks you to shut Windows down fully (`shutdown /s /t 0`).
 
-Z konsoli:
+From the console:
 
 ```bash
 aptester-system-check scan /dev/sda --level=full
@@ -202,259 +206,267 @@ aptester-system-check repair /dev/sda --mode=auto --media=auto --scope=all
 aptester-system-check media
 ```
 
-Stan podzespołów pokazuje też zużycie dysku, liczbę godzin pracy, ilość zapisanych danych, liczbę kości w gniazdach i liczniki ECC każdej kości.
+The component status also shows disk wear, power-on hours, data written, the number of populated memory slots and the ECC counters of each module.
 
-W maszynie wirtualnej część wyników nie mówi nic o prawdziwym sprzęcie. Test GPU kończy się tam błędem, gdy wirtualna karta nie ma sprzętowego 3D, a dyski zwykle nie mają prawdziwych danych SMART.
+In a virtual machine, some results say nothing about real hardware. The GPU test fails there when the virtual card has no hardware 3D, and disks usually have no real SMART data.
 
-### Jak znaleźć uszkodzony podzespół
+### Finding the faulty component
 
-**RAM.** Uruchom **RAM: pełny test z adresami błędów**. Wynik podaje adresy fizyczne, numery uszkodzonych bitów i to, czy ten sam adres zawodzi na różnych rdzeniach. Na tej podstawie odróżnia uszkodzenie komórek od problemu z taktowaniem, napięciem lub rdzeniem.
+**RAM.** Run **RAM: full test with error addresses**. The result gives physical addresses, the numbers of faulty bits, and whether the same address fails on different cores. From this it distinguishes damaged cells from timing, voltage or core problems.
 
-Kość da się wskazać programowo tylko w trzech przypadkach: pamięć ma ECC, zainstalowana jest jedna kość albo BIOS podaje zakresy adresów kości. W pozostałych program opisuje procedurę: zostaw jedną kość i powtórz test dla każdej kolejno. Test nie sprawdza pamięci zajętej przez sam system, dlatego wynik bez błędów warto potwierdzić w Memtest86+ z menu startowego.
+The module can be identified in software only in three cases: the memory has ECC, a single module is installed, or the BIOS reports the address ranges of the modules. Otherwise the program describes the procedure: leave one module in and repeat the test for each module in turn. The test does not cover memory used by the system itself, so an error-free result is worth confirming in Memtest86+ from the boot menu.
 
-**VRAM.** Uruchom **GPU: pamięć VRAM**. Wynik podaje zakresy adresów i bity z błędami. Stałe adresy wskazują zwykle uszkodzony układ, a zmienne przegrzewanie, podkręcanie lub zasilanie. Numeru układu na karcie nie da się ustalić, a test obejmuje tylko pamięć przydzieloną przez sterownik, zwykle większość VRAM. Karty bez sterownika Vulkan dostają błąd z tym opisem, a nie wynik OK.
+**VRAM.** Run **GPU: VRAM**. The result gives address ranges and bits with errors. Fixed addresses usually point to a damaged memory chip, changing ones to overheating, overclocking or power delivery. The chip number on the card cannot be determined, and the test covers only memory allocated by the driver, usually most of the VRAM. Cards without a Vulkan driver get an error saying so, not an OK result.
 
-**Instrukcje CPU.** Spis obsługiwanych instrukcji jest w **Szczegóły → Instrukcje procesora**. Test wykonuje około 50 grup, m.in. x87, SSE, AVX, AVX2, AVX-512, FMA, BMI, AES, SHA, RDRAND. Wynik wskazuje wątek i rdzeń, na którym instrukcja daje zły wynik albo jest odrzucana. Test nie wykonuje wszystkich instrukcji, tylko przedstawicieli grup, więc rzadka usterka jednej instrukcji może go ominąć.
+**CPU instructions.** The list of supported instructions is in **Details → CPU instructions** (*Szczegóły → Instrukcje procesora*). The test runs about 50 groups, including x87, SSE, AVX, AVX2, AVX-512, FMA, BMI, AES, SHA and RDRAND. The result names the thread and core on which an instruction gives a wrong result or is rejected. The test does not run every instruction, only representatives of each group, so a rare defect in a single instruction can slip through.
 
-Grupy AVX-512, GFNI, VPCLMULQDQ i AVX-VNNI nie były sprawdzone na procesorze z tymi instrukcjami. Jeśli zły wynik pojawi się na wszystkich wątkach naraz, test oznaczy je jako `NIEPEWNE` i nie wliczy do wyniku, bo może to być błąd samego testu. Błąd tylko na części wątków albo wyjątek procesora to zwykły `BLAD`.
+The AVX-512, GFNI, VPCLMULQDQ and AVX-VNNI groups have not been verified on a CPU that has these instructions. If a wrong result appears on all threads at once, the test marks them as `NIEPEWNE` (uncertain) and excludes them from the result, because it may be a bug in the test itself. An error on only some threads, or a CPU exception, is a regular `BLAD` (error).
 
-**Dyski.** Skan powierzchni podaje numery uszkodzonych LBA. Testy nie mierzą zapisu, bo wymagałoby to nadpisania danych.
+**Disks.** The surface scan lists bad LBAs. The tests do not measure writes, because that would require overwriting data.
 
-**LAN.** Test działa w pełni z drugim komputerem, na którym uruchomisz `iperf3 -s`: podaj jego adres w panelu. Bez niego sprawdza łącze, utratę pakietów i liczniki. **Prędkość LAN z tej przeglądarki** nie wymaga niczego po drugiej stronie, ale daje tylko dolną granicę.
+**LAN.** The test works fully with a second computer running `iperf3 -s`: enter its address in the panel. Without it, the test checks the link, packet loss and counters. **LAN speed from this browser** (*Prędkość LAN z tej przeglądarki*) needs nothing on the other side, but gives only a lower bound.
 
-### Grafika 2D i 3D
+### 2D and 3D graphics
 
-Testy grafiki są podzielone na dwie grupy, bo sprawdzają co innego:
+The graphics tests are split into two groups because they check different things:
 
-- **Grafika 2D** to obraz na monitorze i pamięć obrazu: złącza, EDID, tryby, wierne kolory, ostrość, geometria, odświeżanie i przepustowość bufora ramki. Działa na każdej karcie, która daje obraz: przez sterownik karty (KMS) albo przez tryb VESA lub UEFI. Nie wymaga OpenGL, więc sprawdzi też kartę z uszkodzonym układem 3D albo starą kartę bez sterownika 3D.
-- **Grafika 3D** to renderowanie przez OpenGL i Vulkan: `glmark2`, obciążenie, sceny 3D i VRAM przez Vulkan.
+- **2D graphics** is the picture on the monitor and video memory: connectors, EDID, modes, colour accuracy, sharpness, geometry, refresh rate and framebuffer throughput. It works on any card that produces a picture: through the card's driver (KMS) or through VESA or UEFI mode. It does not need OpenGL, so it can also check a card with a damaged 3D engine or an old card without a 3D driver.
+- **3D graphics** is rendering through OpenGL and Vulkan: `glmark2`, load, 3D scenes and VRAM through Vulkan.
 
-W teście 2D wybierasz, czy załadować sterownik karty, czy zostać przy obrazie z firmware. Dla kart bez sterownika KMS (stare S3, Matrox, SiS, Trident, 3dfx) uruchom komputer z pozycji **Grafika VESA**.
+In the 2D test you choose whether to load the card's driver or stay with the firmware picture. For cards without a KMS driver (old S3, Matrox, SiS, Trident, 3dfx), boot the **VESA graphics** entry.
 
-Obrazy testowe pokazują się na monitorze badanego komputera. Spacja przechodzi dalej, `Esc` kończy, `H` ukrywa napisy. Ocena obrazu należy do Ciebie, bo program nie widzi monitora:
+Test patterns are shown on the monitor of the computer under test. Space goes to the next one, `Esc` ends, `H` hides the captions. You judge the picture, because the program cannot see the monitor:
 
-| Obraz | Co sprawdzasz |
+| Pattern | What you check |
 |---|---|
-| pasy kolorów i skala szarości | czystość kolorów, brak kanału koloru (uszkodzony kabel VGA) |
-| biały, czarny, czerwony, zielony, niebieski | martwe i świecące piksele, prześwity podświetlenia |
-| gradienty | pasy w przejściach: matryca 6-bit albo tryb 16-bit |
-| szachownica 1, 2 i 4 px | ostrość; rozmycie oznacza rozdzielczość inną niż natywna albo skalowanie |
-| siatka, okrąg i czerwona ramka | overscan (ramka ma być cała widoczna) i geometria, ważna przy monitorach CRT |
-| ruchomy pas | smugi, duchy i rozrywanie obrazu |
+| colour bars and greyscale | colour purity, a missing colour channel (damaged VGA cable) |
+| white, black, red, green, blue | dead and stuck pixels, backlight bleed |
+| gradients | banding: a 6-bit panel or 16-bit mode |
+| 1, 2 and 4 px checkerboard | sharpness; blur means a non-native resolution or scaling |
+| grid, circle and red border | overscan (the whole border must be visible) and geometry, important on CRT monitors |
+| moving bar | smearing, ghosting and tearing |
 
-Test pamięci przez bufory ramki sprawdza prawdziwą VRAM tylko na kartach z własną pamięcią, która jest dostępna przez bufory obrazu (`radeon`, `amdgpu`, `nouveau`, `mgag200`, `ast`, bufor ramki VESA). Karty zintegrowane i `simpledrm` trzymają bufory w RAM, co wynik wyraźnie zaznacza. Przyspieszenia 2D starych kart (blittera) używają tylko sterowniki X11, więc nie jest ono mierzone.
+The framebuffer memory test checks real VRAM only on cards with their own memory that is reachable through display buffers (`radeon`, `amdgpu`, `nouveau`, `mgag200`, `ast`, VESA framebuffer). Integrated cards and `simpledrm` keep buffers in RAM, which the result states clearly. 2D acceleration of old cards (the blitter) is used only by X11 drivers, so it is not measured.
 
-### Dźwięk
+### Audio
 
-Testy działają wprost na ALSA, bez serwera dźwięku, więc widzą każde urządzenie karty: wyjścia analogowe, słuchawki, HDMI i DisplayPort, S/PDIF, karty USB, mikrofony i wejścia liniowe. Przed testem mikser karty jest ustawiany tak: wyjścia włączone na 0 dB, nagrywanie włączone, bez podbicia mikrofonu i bez analogowego przelotu wejść na wyjścia.
+The tests work directly on ALSA, without a sound server, so they see every device of the card: analog outputs, headphones, HDMI and DisplayPort, S/PDIF, USB cards, microphones and line inputs. Before a test, the card's mixer is set as follows: outputs on at 0 dB, capture on, no microphone boost and no analog loopback of inputs to outputs.
 
-- **Wyjścia:** każdy kanał gra inną wysokością dźwięku, więc po samym brzmieniu słychać, który gra. Możesz też wybrać głos z nazwą kanału, przemiatanie albo szum różowy. Program wykrywa błędy karty, przerwy w strumieniu i odchyłkę zegara, ale czy dźwięk słychać, oceniasz słuchem.
-- **Wejścia:** z niczym niepodłączonym wejście powinno dawać cichy szum. Cyfrowa cisza (same zera) wskazuje wyciszenie albo niedziałający kodek, a zablokowany bit próbek wskazuje uszkodzony przetwornik.
-- **Jakość w pętli:** połącz kablem jack 3,5 mm stereo wyjście (zielone) z wejściem liniowym (niebieskim). Program mierzy zniekształcenia, szum, pasmo 20 Hz – 20 kHz, przesłuch i zamianę kanałów, trzaski i przerwy oraz różnicę zegarów kart. Wyniki trafiają do pliku JSON i do pełnego raportu. Wariant „głośnik → mikrofon” sprawdza tylko, czy dźwięk dociera, bo wynik zależy od głośników i pomieszczenia.
+- **Outputs:** each channel plays a different pitch, so you can tell which one is playing by ear. You can also choose a voice saying the channel name, a sweep or pink noise. The program detects card errors, stream dropouts and clock deviation, but whether the sound is audible is for you to judge.
+- **Inputs:** with nothing connected, an input should give quiet noise. Digital silence (all zeros) points to muting or a non-working codec, and a stuck sample bit points to a damaged converter.
+- **Loopback quality:** connect the output (green) to the line input (blue) with a 3.5 mm stereo jack cable. The program measures distortion, noise, the 20 Hz – 20 kHz frequency response, crosstalk and swapped channels, clicks and dropouts, and the clock difference between cards. The results go to a JSON file and to the full report. The "speaker → microphone" variant only checks that sound arrives, because the result depends on the speakers and the room.
 
-| Wynik pętli kablem | Dobra karta | UWAGA | AWARIA |
+| Cable loopback result | Good card | `UWAGA` | `AWARIA` |
 |---|---|---|---|
-| THD+N | poniżej 0,01% | ponad 0,01% | ponad 10% |
-| SNR | ponad 80 dB | poniżej 60 dB | poniżej 40 dB |
-| odchylenie pasma 100 Hz – 10 kHz | poniżej 1 dB | ponad 3 dB | ponad 6 dB |
-| trzaski i przerwy | 0 | | 1 lub więcej |
+| THD+N | below 0.01% | above 0.01% | above 10% |
+| SNR | above 80 dB | below 60 dB | below 40 dB |
+| frequency response deviation, 100 Hz – 10 kHz | below 1 dB | above 3 dB | above 6 dB |
+| clicks and dropouts | 0 | | 1 or more |
 
-Wejście mikrofonowe ma inną czułość i często jest mono, więc z nim wyniki będą gorsze. Bluetooth nie jest obsługiwany.
+The microphone input has a different sensitivity and is often mono, so results with it will be worse. Bluetooth is not supported.
 
-### Sceny 3D na monitorze
+### 3D scenes on the monitor
 
-Test **GPU: sceny 3D do 1 FPS** rysuje na monitorze badanego komputera coraz trudniejszą scenę z oświetleniem: sześcian, czajnik, czaszkę, a potem coraz więcej ich kopii (2, 4, 8 i dalej). Każdy etap trwa ustawiony czas. Test kończy się, gdy średni FPS etapu spadnie do 1, po limicie czasu albo po przerwaniu.
+The **GPU: 3D scenes down to 1 FPS** test draws an increasingly demanding lit scene on the monitor of the computer under test: a cube, a teapot, a skull, and then more and more copies of them (2, 4, 8 and so on). Each stage lasts the configured time. The test ends when the average FPS of a stage drops to 1, after the time limit, or when stopped.
 
-Przed startem w panelu wybierasz:
+Before starting, you choose in the panel:
 
-| Ustawienie | Wartości | Tryb |
+| Setting | Values | Mode |
 |---|---|---|
-| Renderowanie | rasteryzacja, rasteryzacja + śledzenie promieni, śledzenie ścieżek | wszystkie |
-| Rozdzielczość i skala renderowania | jak ekran do 3840×2160; skala 50–200%, powyżej 100% to SSAA | wszystkie |
-| Antyaliasing MSAA | wyłączony, 2×–16× | rasteryzacja, promienie |
-| Teselacja | wyłączona, 2–64 (krzywe trójkąty PN z przemieszczeniem powierzchni) | rasteryzacja, promienie |
-| Cienie | mapa 1024–8192 z wygładzaniem do 7×7 | rasteryzacja |
-| Okluzja otoczenia | SSAO 8–64 próbek; w trybie promieni RTAO 1–16 promieni | rasteryzacja, promienie |
-| Światła punktowe | 0–32 | wszystkie |
-| Próbki na piksel, odbicia | 1–16 próbek, 1–8 odbić; cienie i odbicia lustrzane promieniami | promienie, ścieżki |
-| Gęstość siatek, czas etapu, limit czasu | | wszystkie |
+| Rendering | rasterisation, rasterisation + ray tracing, path tracing | all |
+| Resolution and render scale | as the screen, up to 3840×2160; scale 50–200%, above 100% is SSAA | all |
+| MSAA anti-aliasing | off, 2×–16× | rasterisation, ray tracing |
+| Tessellation | off, 2–64 (curved PN triangles with surface displacement) | rasterisation, ray tracing |
+| Shadows | 1024–8192 shadow map with filtering up to 7×7 | rasterisation |
+| Ambient occlusion | SSAO with 8–64 samples; in ray tracing mode RTAO with 1–16 rays | rasterisation, ray tracing |
+| Point lights | 0–32 | all |
+| Samples per pixel, bounces | 1–16 samples, 1–8 bounces; ray-traced shadows and mirror reflections | ray tracing, path tracing |
+| Mesh density, stage duration, time limit | | all |
 
-Śledzenie promieni i ścieżek działa w shaderach obliczeniowych OpenGL 4.3 z dwupoziomowym BVH, więc na każdej karcie z OpenGL 4.3, także bez rdzeni RT. Nie mierzy więc wydajności samych rdzeni RT. W tych trybach koszt rośnie z liczbą obiektów wolno, dlatego gdy kolejny etap obniża FPS o mniej niż 30%, test podwaja liczbę próbek na piksel (opcja „Więcej próbek, gdy FPS nie spada”). Karta z OpenGL 3.3 przechodzi test w samej rasteryzacji, bez teselacji.
+Ray and path tracing run in OpenGL 4.3 compute shaders with a two-level BVH, so they work on any card with OpenGL 4.3, including ones without RT cores. They therefore do not measure the performance of the RT cores themselves. In these modes the cost grows slowly with the number of objects, so when the next stage lowers FPS by less than 30%, the test doubles the samples per pixel (option "More samples when FPS does not drop", *Więcej próbek, gdy FPS nie spada*). A card with OpenGL 3.3 runs the test in rasterisation only, without tessellation.
 
-Obraz:
+Display:
 
-- **Tryb domyślny:** pełny ekran przez KMS, na wolnej konsoli 8. Po teście monitor wraca do konsoli 1.
-- **Pełna grafika:** okno nad panelem na monitorze. Po teście wraca panel.
-- **Bez monitora:** test renderuje poza ekranem i mierzy dalej. Wynik zawiera wtedy uwagę o braku obrazu.
+- **Default mode:** full screen through KMS, on free console 8. After the test the monitor returns to console 1.
+- **Full graphics:** a window above the panel on the monitor. After the test the panel returns.
+- **No monitor:** the test renders off-screen and keeps measuring. The result then includes a note that there was no picture.
 
-Na monitorze widać etap, liczbę wierzchołków i trójkątów, FPS, czas klatki na GPU, obciążenie, VRAM, temperatury, moc i taktowanie. `Esc` na klawiaturze badanego komputera przerywa test, `H` ukrywa napisy. FPS liczy tylko renderowanie: obraz trafia na monitor najwyżej 30 razy na sekundę i bez synchronizacji pionowej, więc monitor nie ogranicza wyniku.
+The monitor shows the stage, the number of vertices and triangles, FPS, GPU frame time, load, VRAM, temperatures, power and clock speed. `Esc` on the keyboard of the computer under test stops the test, `H` hides the captions. FPS counts rendering only: the picture is sent to the monitor at most 30 times per second and without vertical sync, so the monitor does not limit the result.
 
-Pomiary pochodzą z `sysfs` sterownika: obciążenie i VRAM podaje `amdgpu`, temperatury i moc czujniki `hwmon` karty, a taktowanie `amdgpu` i `i915`. Gdy sterownik nie podaje obciążenia, test szacuje je z czasu pracy GPU (zapytania czasowe OpenGL) i oznacza jako szacunek. Gdy nie podaje VRAM, test odczytuje go z rozszerzenia `GL_NVX_gpu_memory_info`, jeśli karta je ma.
+Measurements come from the driver's `sysfs`: load and VRAM are reported by `amdgpu`, temperatures and power by the card's `hwmon` sensors, and clock speed by `amdgpu` and `i915`. When the driver does not report load, the test estimates it from GPU busy time (OpenGL timer queries) and marks it as an estimate. When it does not report VRAM, the test reads it from the `GL_NVX_gpu_memory_info` extension, if the card has it.
 
-Po teście w karcie zadania są przyciski **Pobierz JSON** i **Pobierz CSV**. Plik JSON zawiera wszystkie ustawienia, kartę i sterownik, liczbę wierzchołków i trójkątów każdego etapu (także zmierzoną przez GPU po teselacji), FPS, czasy klatek, obciążenie, VRAM, temperatury, moc oraz próbki co 0,5 s. CSV zawiera same próbki. Wyniki trafiają też do pełnego raportu, ale tylko do wyłączenia komputera.
+After the test, the job card has **Download JSON** and **Download CSV** buttons (*Pobierz JSON*, *Pobierz CSV*). The JSON file contains all settings, the card and driver, the number of vertices and triangles of each stage (including the count measured by the GPU after tessellation), FPS, frame times, load, VRAM, temperatures, power and samples every 0.5 s. The CSV contains the samples only. The results also go to the full report, but only until the computer is switched off.
 
-Karta przegrzana powyżej 105 °C kończy test z błędem. Test w maszynie wirtualnej bez sprzętowego 3D kończy się uwagą o renderowaniu programowym.
+A card overheating above 105 °C ends the test with an error. A test in a virtual machine without hardware 3D ends with a note about software rendering.
 
-### Benchmarki
+### Benchmarks
 
-Wyniki służą do porównań między komputerami oraz przed i po naprawie. Program nie ma bazy wyników wzorcowych. Liczby z `glmark2` dla kart NVIDIA nie odpowiadają wydajności ze sterownikiem producenta.
+The results are for comparing computers with each other and before and after a repair. The program has no database of reference results. `glmark2` numbers for NVIDIA cards do not reflect performance with the vendor's driver.
 
-### Jak komputer widać w sieci
+### How the computer appears on the network
 
-Nazwa to `APTESTER-XXXXXX`, gdzie `XXXXXX` to końcówka adresu MAC karty sieciowej.
+The name is `APTESTER-XXXXXX`, where `XXXXXX` is the end of the network card's MAC address.
 
-| Mechanizm | Kto z niego korzysta | Co widać |
+| Mechanism | Used by | What you see |
 |---|---|---|
-| Nazwa wysyłana w DHCP | router, Fing, nmap (przez DNS routera) | `APTESTER-XXXXXX` |
+| Hostname sent in DHCP | router, Fing, nmap (through the router's DNS) | `APTESTER-XXXXXX` |
 | NetBIOS | Advanced IP Scanner, Angry IP Scanner, `nmap --script nbstat` | `APTESTER-XXXXXX` |
-| mDNS | przeglądarka, Fing, `avahi-browse` | `aptester.local` (kolejny komputer: `aptester-2.local`) |
-| WS-Discovery | Sieć w Eksploratorze Windows | `APTESTER-XXXXXX` |
-| LLMNR | `ping APTESTER-XXXXXX` w Windows | adres IP |
-| Tytuł strony HTTP | `nmap --script http-title` | `APTester - diagnostyka PC` |
+| mDNS | browser, Fing, `avahi-browse` | `aptester.local` (another computer: `aptester-2.local`) |
+| WS-Discovery | Network in Windows Explorer | `APTESTER-XXXXXX` |
+| LLMNR | `ping APTESTER-XXXXXX` on Windows | IP address |
+| HTTP page title | `nmap --script http-title` | `APTester - diagnostyka PC` |
 
-Bez serwera DHCP, np. przy kablu wprost do laptopa, system sam przydziela sobie adres `169.254.x.x`. Działa wtedy `http://aptester.local/`.
+Without a DHCP server, e.g. with a cable directly to a laptop, the system assigns itself a `169.254.x.x` address. `http://aptester.local/` works then.
 
-### Dostęp
+### Access
 
-| Usługa | Adres |
+| Service | Address |
 |---|---|
-| Panel WWW: stan, testy, raporty | `http://<ip>/` |
+| Web panel: status, tests, reports | `http://<ip>/` |
 | SSH | `ssh root@<ip>` |
-| Terminal w przeglądarce | `http://<ip>:7681/` |
-| Test sieci | `iperf3 -c <ip>` |
-| Komunikaty jądra (UDP, broadcast) | `ncat -ul 6666` na komputerze w tej samej sieci |
-| Port szeregowy | `ttyS0`, 115200 8N1 |
+| Browser terminal | `http://<ip>:7681/` |
+| Network test | `iperf3 -c <ip>` |
+| Kernel messages (UDP, broadcast) | `ncat -ul 6666` on a computer in the same network |
+| Serial port | `ttyS0`, 115200 8N1 |
 
-W trybie domyślnym na monitorze widać stan komputera i konsolę. `Ctrl+Alt+F2` otwiera drugą konsolę, a `Ctrl+Alt+F1` wraca do pierwszej. W VirtualBox użyj klawisza gospodarza: `Prawy Ctrl+F2` i `Prawy Ctrl+F1`. W pełnej grafice te skróty nie działają: użyj zakładki **Terminal**. Komunikaty jądra widać na konsoli 12 (`chvt 12`), przez netconsole albo w zakładce **Szczegóły**.
+In the default mode the monitor shows the computer status and a console. `Ctrl+Alt+F2` opens a second console and `Ctrl+Alt+F1` returns to the first. In VirtualBox use the host key: `Right Ctrl+F2` and `Right Ctrl+F1`. In full graphics these shortcuts do not work: use the **Terminal** tab. Kernel messages are visible on console 12 (`chvt 12`), through netconsole or in the **Details** tab.
 
-Klucze SSH powstają przy każdym uruchomieniu, więc klient SSH może ostrzegać o zmianie klucza. Na jednorazowe połączenie: `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL root@<ip>` (w Linuksie `/dev/null`).
+SSH keys are generated at every boot, so your SSH client may warn that the key has changed. For a one-off connection: `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL root@<ip>` (on Linux `/dev/null`).
 
-## Uszkodzona karta graficzna
+## Faulty graphics card
 
-W domyślnej pozycji menu sterowniki GPU (`amdgpu`, `radeon`, `nouveau`, `i915`, `xe`) nie ładują się same, więc uszkodzona karta nie powinna zawiesić startu. Menu rozruchowe jest tekstowe i wybiera się samo.
+In the default boot entry, GPU drivers (`amdgpu`, `radeon`, `nouveau`, `i915`, `xe`) are not loaded automatically, so a faulty card should not hang the boot. The boot menu is text-based and selects an entry by itself.
 
-Test wykonasz z panelu: **Testy → GPU**. Sprawdza on odpowiedź karty na magistrali PCI, ładuje sterownik, przegląda błędy jądra i uruchamia test renderowania `glmark2`.
+Run the test from the panel: **Tests → GPU**. It checks whether the card responds on the PCI bus, loads the driver, looks through kernel errors and runs the `glmark2` rendering test.
 
-Jeśli karta zawiesi jądro podczas testu, panel przestanie odpowiadać. Ostatnie komunikaty mogą wtedy dotrzeć przez netconsole, dlatego przed testem warto uruchomić `ncat -ul 6666`.
+If the card hangs the kernel during the test, the panel stops responding. The last messages may then still arrive through netconsole, so it is worth running `ncat -ul 6666` before the test.
 
-Dla kart NVIDIA używany jest otwarty sterownik `nouveau`: wyniki `glmark2` nie odpowiadają wydajności ze sterownikiem producenta, a część nowszych kart może nie działać w pełni. Test VRAM działa na nich tylko wtedy, gdy Vulkan (NVK) obsługuje daną kartę.
+NVIDIA cards use the open-source `nouveau` driver: `glmark2` results do not reflect performance with the vendor's driver, and some newer cards may not work fully. The VRAM test works on them only if Vulkan (NVK) supports the card.
 
-### Ograniczenia, których system nie obejdzie
+### Limitations the system cannot work around
 
-- **Płyta główna może nie wystartować bez działającego GPU.** Wiele płyt zatrzymuje się na etapie POST, zanim uruchomi pendrive'a, zwykle sygnalizując to dźwiękiem lub diodą. Wtedy pomaga wyjęcie uszkodzonej karty i użycie grafiki zintegrowanej albo opcja BIOS typu „Halt on: No errors", jeśli jest dostępna.
-- **Kolejność rozruchu trzeba ustawić wcześniej.** Bez obrazu nie da się wybrać pendrive'a w menu, więc USB powinno być ustawione jako pierwsze, zanim karta się zepsuje, lub na innej karcie.
-- **Sieć działa dopiero po starcie systemu.** Awarię wcześniejszą niż uruchomienie usług sieciowych widać tylko na monitorze lub porcie szeregowym.
-- **Wi-Fi trzeba skonfigurować ręcznie.** Do podania hasła potrzebny jest monitor albo port COM. Bez nich użyj przejściówki USB-Ethernet.
+- **The motherboard may not start without a working GPU.** Many boards stop at POST before booting from the USB stick, usually signalling it with a beep or an LED. Removing the faulty card and using integrated graphics helps, as does a BIOS option such as "Halt on: No errors", if available.
+- **The boot order must be set in advance.** Without a picture you cannot select the USB stick in the menu, so USB should be set as the first boot device before the card fails, or using another card.
+- **The network works only once the system has booted.** A failure before the network services start is visible only on the monitor or on the serial port.
+- **Wi-Fi has to be configured manually.** Entering the password needs a monitor or a COM port. Without them, use a USB-Ethernet adapter.
 
-## Wersja archeo (32-bit)
+## Archeo edition (32-bit)
 
-Osobny obraz `aptester-<wersja>-archeo-i386.iso` dla komputerów z procesorem 32-bitowym. Działa też na nowszych komputerach, ale tam lepsza jest wersja główna.
+A separate image, `aptester-<version>-archeo-i386.iso`, for computers with a 32-bit CPU. It also works on newer computers, but the main edition is better there.
 
-| | Wersja główna | Wersja archeo |
+| | Main edition | Archeo edition |
 |---|---|---|
-| Procesor | x86-64 | od i686 z CMOV: Pentium Pro, II, III, 4, M, Atom, Athlon, VIA C3/C7 |
-| System | Debian 13 | Debian 12 (Debian 13 nie ma już wersji 32-bitowej), jądro 6.1 z PAE |
-| Rozruch | BIOS, UEFI 64-bit, Secure Boot | BIOS (płyta CD lub pendrive), UEFI 32-bit (tablety i netbooki z Atomem) |
+| CPU | x86-64 | i686 with CMOV and later: Pentium Pro, II, III, 4, M, Atom, Athlon, VIA C3/C7 |
+| System | Debian 13 | Debian 12 (Debian 13 no longer has a 32-bit edition), kernel 6.1 with PAE |
+| Boot | BIOS, 64-bit UEFI, Secure Boot | BIOS (CD or USB stick), 32-bit UEFI (Atom tablets and netbooks) |
 | Memtest86+ | 64-bit | 32-bit |
-| Panel na monitorze | Chromium | Firefox ESR, wymaga SSE2 i ok. 400 MiB RAM; bez nich na monitorze zostaje konsola |
-| VRAM | `memtest_vulkan` i bufory ramki | tylko bufory ramki (`memtest_vulkan` nie ma wersji 32-bitowej) |
-| Dźwięk | PCI, HD Audio, USB | jak główna oraz karty ISA (Sound Blaster i zgodne) |
+| Panel on the monitor | Chromium | Firefox ESR, requires SSE2 and approx. 400 MiB RAM; without them the console stays on the monitor |
+| VRAM | `memtest_vulkan` and framebuffers | framebuffers only (`memtest_vulkan` has no 32-bit build) |
+| Audio | PCI, HD Audio, USB | as main, plus ISA cards (Sound Blaster and compatibles) |
 
-Pozostałe testy, panel, dostęp przez sieć, port COM i Wi-Fi działają tak samo. Różnice:
+The other tests, the panel, network access, COM port and Wi-Fi work the same. Differences:
 
-- Jądro wymaga PAE, które mają wszystkie procesory od Pentium Pro. Pentium M ma PAE, ale go nie zgłasza: GRUB dodaje wtedy parametr `forcepae`. Nie wystartują nieliczne procesory bez PAE, np. Transmeta Crusoe i AMD Geode.
-- **Instrukcje CPU:** w trybie 32-bitowym nie ma instrukcji z argumentami 64-bitowymi, więc test wykonuje ich odpowiedniki 32-bitowe (np. `CMPXCHG8B` zamiast `CMPXCHG16B`). Dochodzą grupy dla starych procesorów: CMOV i 3DNow!.
-- **RAM:** jeden proces 32-bitowy adresuje około 3 GiB, więc pamięć powyżej 2 GiB test dzieli na kilka obszarów sprawdzanych jednocześnie. Procesory bez SSE2 nie mają `CLFLUSH`: ponowny odczyt błędu idzie wtedy przez pamięć podręczną.
-- **Grafika 3D:** Mesa w Debianie 12 nie ma sprzętowego 3D dla Radeonów 7000–9200 (R100/R200) i GeForce 2/4. Takie karty sprawdzisz testami 2D, a 3D renderuje się na nich programowo. Sprzętowe 3D mają m.in. Radeony 9500 i nowsze (`r300`), Intel GMA 900–3150 i nowsze oraz GeForce FX i nowsze (`nouveau`). Sceny 3D wymagają OpenGL 3.3, a karty z OpenGL 2.x przechodzą test **GPU 3D: sterownik i renderowanie** (`glmark2`, OpenGL ES 2.0).
-- **Karty ISA:** test **Dźwięk: wykryj karty ISA** ładuje sterowniki kart Plug and Play, a potem sprawdza Sound Blastera pod typowymi ustawieniami (0x220/0x240, IRQ 5/7, DMA 1). Wykryta karta działa potem w pozostałych testach dźwięku. Karty z innymi ustawieniami zworek załadujesz ręcznie, np. `modprobe snd-sb8 port=0x220 irq=5 dma8=1`.
-- **Pełna grafika:** Firefox startuje w kompozytorze Wayland (cage), ale wlroots 0.15 z Debiana 12 wymaga od sterownika karty funkcji „PRIME import”. Nie mają jej m.in. `bochs-drm` (karta std w QEMU), `ast` (karty serwerowe) i `vboxvideo` (VirtualBox). Na takich kartach system przechodzi sam na X11 (Xorg + matchbox) z tym samym panelem. Gdy oba sposoby zawiodą, na monitorze zostaje konsola, a panel jest dostępny przez sieć.
-- **Tryb awaryjny** wyłącza dodatkowo ACPI i lokalny APIC, co pomaga na starych płytach z błędnym BIOS-em.
-- Stare komputery często nie startują z USB. Nagraj wtedy ISO na płytę CD-R, a gdy obraz się na nią nie mieści, na DVD.
+- The kernel requires PAE, which every CPU since the Pentium Pro has. The Pentium M has PAE but does not report it: GRUB then adds the `forcepae` parameter. The few CPUs without PAE, e.g. Transmeta Crusoe and AMD Geode, will not boot.
+- **CPU instructions:** 32-bit mode has no instructions with 64-bit operands, so the test runs their 32-bit equivalents (e.g. `CMPXCHG8B` instead of `CMPXCHG16B`). Groups for old CPUs are added: CMOV and 3DNow!.
+- **RAM:** a single 32-bit process addresses about 3 GiB, so the test splits memory above 2 GiB into several regions checked in parallel. CPUs without SSE2 have no `CLFLUSH`: re-reading an error then goes through the cache.
+- **3D graphics:** Mesa in Debian 12 has no hardware 3D for Radeon 7000–9200 (R100/R200) and GeForce 2/4. Check such cards with the 2D tests; 3D is software-rendered on them. Hardware 3D is available on, among others, Radeon 9500 and newer (`r300`), Intel GMA 900–3150 and newer, and GeForce FX and newer (`nouveau`). 3D scenes require OpenGL 3.3; cards with OpenGL 2.x run the **GPU 3D: driver and rendering** test (`glmark2`, OpenGL ES 2.0).
+- **ISA cards:** the **Audio: detect ISA cards** test (*Dźwięk: wykryj karty ISA*) loads drivers for Plug and Play cards, then probes for a Sound Blaster at the usual settings (0x220/0x240, IRQ 5/7, DMA 1). A detected card then works in the other audio tests. Load cards with other jumper settings manually, e.g. `modprobe snd-sb8 port=0x220 irq=5 dma8=1`.
+- **Full graphics:** Firefox starts in a Wayland compositor (cage), but wlroots 0.15 from Debian 12 requires the "PRIME import" feature from the card's driver. It is missing in, among others, `bochs-drm` (the std card in QEMU), `ast` (server cards) and `vboxvideo` (VirtualBox). On such cards the system falls back to X11 (Xorg + matchbox) with the same panel. When both fail, the console stays on the monitor and the panel is available over the network.
+- **Safe mode** additionally disables ACPI and the local APIC, which helps on old boards with a buggy BIOS.
+- Old computers often cannot boot from USB. Burn the ISO to a CD-R then, or to a DVD if the image does not fit.
 
-## Narzędzia
+## Tools
 
-| Obszar | Narzędzia |
+| Area | Tools |
 |---|---|
-| Sprzęt | `lspci`, `lsusb`, `dmidecode`, `lshw`, `hwinfo`, `inxi`, `lsscsi`, `cpuid`, `i2c-tools` |
-| CPU i RAM | `aptester-isa`, `aptester-ram-test`, `stress-ng`, `memtester`, Memtest86+ (w menu, bez sieci), `msr-tools` |
-| Błędy sprzętowe | `rasdaemon`, `edac-utils`, `dmesg` |
-| Czujniki | `lm-sensors` |
-| Dyski | `smartctl`, `nvme`, `hdparm`, `sdparm`, `fio`, `badblocks` |
-| System na dysku | `aptester-system-check`, `ntfs-3g`, `ntfsfix`, `wimlib-imagex`, `fsck.fat`, `e2fsck`, `xfs_repair`, `btrfs`, `sgdisk`, `efibootmgr`, `unsquashfs` |
+| Hardware | `lspci`, `lsusb`, `dmidecode`, `lshw`, `hwinfo`, `inxi`, `lsscsi`, `cpuid`, `i2c-tools` |
+| CPU and RAM | `aptester-isa`, `aptester-ram-test`, `stress-ng`, `memtester`, Memtest86+ (in the menu, without network), `msr-tools` |
+| Hardware errors | `rasdaemon`, `edac-utils`, `dmesg` |
+| Sensors | `lm-sensors` |
+| Disks | `smartctl`, `nvme`, `hdparm`, `sdparm`, `fio`, `badblocks` |
+| System on disk | `aptester-system-check`, `ntfs-3g`, `ntfsfix`, `wimlib-imagex`, `fsck.fat`, `e2fsck`, `xfs_repair`, `btrfs`, `sgdisk`, `efibootmgr`, `unsquashfs` |
 | GPU 2D | `aptester-gfx2d` |
-| GPU 3D | `aptester-gpu3d`, `memtest_vulkan` (bez wersji archeo), `glmark2-es2-drm`, `glxinfo`, `vulkaninfo` |
-| Dźwięk | `aptester-audio`, `aptester-audio-test`, `speaker-test`, `aplay`, `arecord`, `amixer` |
-| Sieć | `ethtool`, `iperf3`, `ncat`, `tcpdump`, `mtr`, `curl` |
-| Benchmarki | `aptester-bench`, `sysbench`, `7z`, `mbw`, `fio`, `iperf3`, `glmark2-es2-drm` |
+| GPU 3D | `aptester-gpu3d`, `memtest_vulkan` (not in archeo), `glmark2-es2-drm`, `glxinfo`, `vulkaninfo` |
+| Audio | `aptester-audio`, `aptester-audio-test`, `speaker-test`, `aplay`, `arecord`, `amixer` |
+| Network | `ethtool`, `iperf3`, `ncat`, `tcpdump`, `mtr`, `curl` |
+| Benchmarks | `aptester-bench`, `sysbench`, `7z`, `mbw`, `fio`, `iperf3`, `glmark2-es2-drm` |
 
-Testy z panelu niczego nie zapisują na dyskach, a system nie montuje ich automatycznie. Jedyny wyjątek to **System: naprawa** w trybie automatycznym. Przed zapisem panel prosi o potwierdzenie, a zastępowane pliki trafiają do kopii. W terminalu masz pełne uprawnienia roota, więc polecenia takie jak `badblocks -w` czy `dd` mogą zniszczyć dane.
+Tests from the panel write nothing to the disks, and the system does not mount them automatically. The only exception is **System: repair** in automatic mode. The panel asks for confirmation before writing, and replaced files are backed up first. In the terminal you have full root privileges, so commands such as `badblocks -w` or `dd` can destroy data.
 
-## Bezpieczeństwo
+## Security
 
-System służy do krótkiej pracy w zaufanej sieci.
+The system is meant for short sessions on a trusted network.
 
-- Domyślne hasło jest publicznie znane. Przed użyciem w sieci współdzielonej zbuduj obraz z własnym hasłem.
-- Panel i terminal używają HTTP bez szyfrowania, więc hasło i dane da się podsłuchać w tej samej sieci. Do wrażliwej pracy używaj SSH.
-- Strona główna panelu jest publiczna, ale nie zawiera danych. Dane i testy wymagają logowania.
-- Komunikaty jądra są rozgłaszane w sieci lokalnej bez logowania.
-- Dostęp fizyczny oznacza pełne uprawnienia: monitor, klawiatura i port COM dają konsolę root bez hasła, a hasło do panelu widać na monitorze i w konsoli.
-- Obraz nie ma zapory sieciowej.
-- Hasło jest zapisane w obrazie zwykłym tekstem, więc każdy, kto ma ISO lub pendrive, może je odczytać.
+- The default password is publicly known. Build the image with your own password before using it on a shared network.
+- The panel and terminal use unencrypted HTTP, so the password and data can be sniffed on the same network. Use SSH for sensitive work.
+- The panel's home page is public but contains no data. Data and tests require login.
+- Kernel messages are broadcast on the local network without authentication.
+- Physical access means full privileges: the monitor, keyboard and COM port give a root console without a password, and the panel password is shown on the monitor and in the console.
+- The image has no firewall.
+- The password is stored in the image in plain text, so anyone with the ISO or the USB stick can read it.
 
-## Testy
+## Tests
 
 ```powershell
-.\test.ps1 -Mode bios        # bez GPU, jako pendrive USB, z nmap i nmblookup
+.\test.ps1 -Mode bios        # no GPU, as a USB stick, with nmap and nmblookup
 .\test.ps1 -Mode uefi
 .\test.ps1 -Mode secureboot
-.\test.ps1 -Mode gpu         # z kartą graficzną QEMU
-.\test.ps1 -Mode direct      # bez serwera DHCP
-.\test.ps1 -Mode gui         # pozycja "pełna grafika", zrzut monitora w dist\test-logs
+.\test.ps1 -Mode gpu         # with a QEMU graphics card
+.\test.ps1 -Mode direct      # without a DHCP server
+.\test.ps1 -Mode gui         # "full graphics" entry, monitor screenshot in dist\test-logs
 ```
 
-Z `-Arch i386` te same tryby sprawdzają wersję archeo na emulowanym komputerze klasy Pentium III (z grafiką: Atom N270): start z CD-ROM, dysk IDE, USB 1.1, karta RTL8139, karta graficzna Cirrus Logic w trybie `gpu`, dźwięk Sound Blaster 16 (ISA), AC97 i HD Audio. Logi mają przedrostek `test-archeo-`.
+With `-Arch i386` the same modes test the archeo edition on an emulated Pentium III class computer (with graphics: Atom N270): boot from CD-ROM, IDE disk, USB 1.1, RTL8139 network card, Cirrus Logic graphics card in `gpu` mode, Sound Blaster 16 (ISA), AC97 and HD Audio. Logs have the `test-archeo-` prefix.
 
 ```powershell
 .\test.ps1 -Arch i386 -Mode bios
 .\test.ps1 -Arch i386 -Mode gpu
 ```
 
-Dodatkowe opcje:
+Additional options:
 
 ```powershell
-.\test.ps1 -Arch i386 -Mode gui -Vga cirrus   # inna karta graficzna QEMU (cirrus, std, virtio...)
-.\test.ps1 -Arch i386 -Mode bios -Cpu pentium3,-pae   # inny procesor, np. bez flagi PAE (forcepae)
-.\test.ps1 -Mode gui -Diag skrypt.sh          # zamiast testów: start systemu i skrypt przez SSH
+.\test.ps1 -Arch i386 -Mode gui -Vga cirrus           # a different QEMU graphics card (cirrus, std, virtio...)
+.\test.ps1 -Arch i386 -Mode bios -Cpu pentium3,-pae   # a different CPU, e.g. without the PAE flag (forcepae)
+.\test.ps1 -Mode gui -Diag script.sh                  # instead of the tests: boot the system and run a script over SSH
 ```
 
-Logi z `-Vga` i `-Cpu` mają przyrostek `-vga-<karta>` / `-cpu-<model>`, a wynik `-Diag` trafia do `test-<tryb>-diag.txt`.
+Logs from `-Vga` and `-Cpu` get the `-vga-<card>` / `-cpu-<model>` suffix, and the `-Diag` output goes to `test-<mode>-diag.txt`.
 
-Tryb `bios` sprawdza też port COM, konwerter USB i Wi-Fi na symulowanych kartach radiowych.
+The `bios` mode also tests the COM port, a USB converter and Wi-Fi on simulated radio cards.
 
-Testy sprawdzają też wykrywanie usterek na symulowanych błędach: złych wynikach instrukcji, uszkodzonym bicie RAM, błędach VRAM i pamięci bufora ramki, błędach nośnika dysku oraz przerwach, zniekształceniach i zamianie kanałów w pętli dźwięku (wirtualny kabel `snd-aloop`).
+The tests also check fault detection on simulated faults: wrong instruction results, a faulty RAM bit, VRAM and framebuffer memory errors, disk media errors, and dropouts, distortion and swapped channels in the audio loopback (the `snd-aloop` virtual cable).
 
-Testy działają w QEMU w kontenerze i nie wymagają pendrive'a. Logi trafiają do `dist\test-logs`.
+The tests run in QEMU inside a container and need no USB stick. Logs go to `dist\test-logs`.
 
-Kontrolę i naprawę systemu sprawdza osobny test na obrazach dysków w kontenerze, bez budowania ISO:
+System checking and repair is covered by a separate test on disk images in a container, without building the ISO:
 
 ```powershell
 .\test-syscheck.ps1
-.\test-syscheck.ps1 -Debian12    # Debian 12 i Python 3.11, jak w wersji archeo
+.\test-syscheck.ps1 -Debian12    # Debian 12 and Python 3.11, as in the archeo edition
 ```
 
-Testy QEMU (`.\test.ps1`) sprawdzają też kontrolę i naprawę na zbudowanym ISO. Na dysku maszyny wirtualnej tworzą partycje EFI i NTFS, niszczą główny GPT i sektor rozruchowy NTFS, a potem naprawiają je z panelu.
+The QEMU tests (`.\test.ps1`) also test checking and repair on the built ISO. They create EFI and NTFS partitions on the virtual machine's disk, destroy the primary GPT and the NTFS boot sector, and then repair them from the panel.
 
-Test buduje dyski z Windows (UEFI/GPT i BIOS/MBR) i Debianem, psuje je i naprawia z obrazów ISO zapisanych na innym dysku. Psuje m.in. GPT, sektory rozruchowe, rejestr, `ntdll.dll`, sterowniki startowe, `bootmgfw.efi`, `ls` i `cat`, a także symuluje hibernację. Prawdziwe pliki Windows i katalogi podpisów kopiuje (tylko do odczytu) z komputera, na którym uruchamiasz test. Zostają one w `dist\syscheck-fixture` i nie trafiają do repozytorium. Logi trafiają do `dist\test-logs\syscheck`.
+The test builds disks with Windows (UEFI/GPT and BIOS/MBR) and Debian, damages them and repairs them from ISO images stored on another disk. Among other things, it damages the GPT, boot sectors, the registry, `ntdll.dll`, boot-start drivers, `bootmgfw.efi`, `ls` and `cat`, and simulates hibernation. Real Windows files and signature catalogs are copied (read-only) from the computer running the test. They stay in `dist\syscheck-fixture` and never go into the repository. Logs go to `dist\test-logs\syscheck`.
 
-## Struktura projektu
+## Project structure
 
-| Ścieżka | Zawartość |
+| Path | Contents |
 |---|---|
-| `build.ps1`, `build/` | budowanie obrazu i lista pakietów (`build/packages.list`) |
-| `boot/grub.cfg` | menu rozruchowe |
-| `rootfs/` | pliki kopiowane do systemu: usługi, konfiguracja, panel WWW, skrypty testów |
-| `src/` | narzędzia w C kompilowane podczas budowania: test instrukcji, test RAM, sceny 3D (`aptester-gpu3d`), grafika 2D (`aptester-gfx2d`) i dźwięk (`aptester-audio`) |
-| `build/Dockerfile.i386`, `boot/grub-archeo.cfg` | budowanie i menu startowe wersji archeo |
-| `test.ps1`, `test/` | testy w QEMU |
-| `rootfs/usr/local/lib/aptester/syscheck/` | kontrola i naprawa systemu (`aptester-system-check`): tablica partycji i sektory rozruchowe, sumy Authenticode i katalogi podpisów Windows, czytnik rejestru i BCD, pakiety `dpkg`, nośniki instalacyjne |
-| `test-syscheck.ps1`, `test/syscheck/` | test kontroli i naprawy systemu na obrazach dysków |
+| `build.ps1`, `build/` | image build and package list (`build/packages.list`) |
+| `boot/grub.cfg` | boot menu |
+| `rootfs/` | files copied into the system: services, configuration, web panel, test scripts |
+| `src/` | C tools compiled during the build: instruction test, RAM test, 3D scenes (`aptester-gpu3d`), 2D graphics (`aptester-gfx2d`) and audio (`aptester-audio`) |
+| `build/Dockerfile.i386`, `boot/grub-archeo.cfg` | build and boot menu of the archeo edition |
+| `test.ps1`, `test/` | QEMU tests |
+| `rootfs/usr/local/lib/aptester/syscheck/` | system check and repair (`aptester-system-check`): partition table and boot sectors, Authenticode hashes and Windows signature catalogs, registry and BCD reader, `dpkg` packages, installation media |
+| `test-syscheck.ps1`, `test/syscheck/` | system check and repair test on disk images |
+
+## Contributing
+
+Bug reports and changes are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+APTester is free software licensed under the [GNU General Public License v3.0](LICENSE). The ISO image also contains Debian packages, GRUB, Memtest86+ and other programs, which are covered by their own licenses.
